@@ -47,6 +47,7 @@ func newTestClient(t *testing.T, srv *httptest.Server) *scylla.Client {
 		Headers:    make(http.Header),
 		HTTPClient: srv.Client(),
 		Retry:      retrier.New(nil, nil),
+		RetryOnce:  retrier.New(nil, nil),
 		AccountID:  7,
 		Meta: &scylla.Cloudmeta{
 			CloudProviders: []scylla.CloudProvider{
