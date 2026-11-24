@@ -8,7 +8,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
-	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -33,7 +32,7 @@ func testAccCheckClusterReplicationFactor(cluster *model.Cluster, want int64) re
 
 func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
-	resourceName := sdkacctest.RandomWithPrefix("rf-aws")
+	resourceName := acctest.RandomName("rf-aws")
 
 	var cluster model.Cluster
 
@@ -124,7 +123,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 
 func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
-	resourceName := sdkacctest.RandomWithPrefix("rf-xcloud-aws")
+	resourceName := acctest.RandomName("rf-xcloud-aws")
 
 	var cluster model.Cluster
 
@@ -165,7 +164,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 // its state is the state every current user has.
 func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 	acctest.SkipIfShort(t)
-	resourceName := sdkacctest.RandomWithPrefix("rf-upgrade")
+	resourceName := acctest.RandomName("rf-upgrade")
 
 	var cluster model.Cluster
 
