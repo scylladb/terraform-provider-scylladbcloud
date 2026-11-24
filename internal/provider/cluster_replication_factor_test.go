@@ -30,6 +30,7 @@ func testAccCheckClusterReplicationFactor(cluster *model.Cluster, want int64) re
 }
 
 func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
 	resourceName := sdkacctest.RandomWithPrefix("rf-aws")
 
 	var cluster model.Cluster
@@ -135,6 +136,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 }
 
 func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
 	resourceName := sdkacctest.RandomWithPrefix("rf-xcloud-aws")
 
 	var cluster model.Cluster
@@ -193,6 +195,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 // ~/.terraformrc before running this. An override wins over the version pin
 // below and would silently test the local build against itself.
 func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
+	acctest.SkipIfShort(t)
 	resourceName := sdkacctest.RandomWithPrefix("rf-upgrade")
 
 	var cluster model.Cluster
