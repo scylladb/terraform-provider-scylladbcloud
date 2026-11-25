@@ -1,11 +1,13 @@
 name: Acceptance tests
 
-# The acceptance tests create real clusters, so they run only when a person
-# starts them from the Actions tab. They never run for a pull request.
+# The acceptance tests create real clusters, so they run only on a schedule
+# or when a person starts them from the Actions tab. They never run for a
+# pull request.
 #
 # The job reads its credentials from the environment that the run selects:
-# lab or staging. Protect each one so that only main can use it:
-#   secrets: SCYLLADB_CLOUD_TOKEN
+# lab or staging. The nightly run uses staging. Protect each environment so
+# that only main can use it:
+#   secrets: SCYLLADB_CLOUD_TOKEN, SLACK_WEBHOOK_URL (optional)
 #   variables: SCYLLADB_CLOUD_ENDPOINT, and the optional TEST_SCYLLADB_CLOUD_*
 #   values from the Acceptance Tests section in CONTRIBUTING.md.
 #
@@ -13,6 +15,8 @@ name: Acceptance tests
 # each cluster with the tf-acc-test- prefix in the account, also the clusters
 # of a person who runs the tests on the same account.
 on:
+  schedule:
+    - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
       environment:
@@ -29,6 +33,10 @@ on:
         description: Run only the smoke set (make testacc-short)
         type: boolean
         default: false
+      notify:
+        description: Report a failure to Slack, as a nightly run does
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,16 +44,17 @@ permissions:
 # Two runs on the same account must not overlap: the sweep of one run
 # deletes the clusters of the other run. Each environment has its own
 # account, so runs on different environments can overlap.
+# A scheduled run has no inputs, so it uses staging.
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.environment }}
+  group: ${{ github.workflow }}-${{ inputs.environment || 'staging' }}
   cancel-in-progress: false
 
 jobs:
   acceptance:
-    name: acceptance (${{ inputs.environment }})
+    name: acceptance (${{ inputs.environment || 'staging' }})
     runs-on: ubuntu-latest
     environment:
-      name: ${{ inputs.environment }}
+      name: ${{ inputs.environment || 'staging' }}
       deployment: false
     # Room for both sweeps, the tests and the setup.
     timeout-minutes: 215
@@ -93,6 +102,7 @@ jobs:
       # Shows the result of each test and package. After a go test timeout,
       # the lines name the tests that hung. The events replay as go test -v
       # text, and the gotestsum summary is off, so that no line shows twice.
+      # summary.txt keeps the lines for the Slack report.
       - name: Write the summary
         if: always()
         run: |
@@ -103,7 +113,7 @@ jobs:
             go tool gotestsum --format standard-verbose --hide-summary=all \
               --raw-command -- cat "$LOG_DIR/go-test.json" \
               | grep -E '^\s*--- (FAIL|PASS|SKIP)|^(ok|FAIL)\s|^panic: |^\s+running tests:|^\s+Test\w+ \(' \
-              | grep -v 'no tests to run' || true
+              | grep -v 'no tests to run' | tee "$LOG_DIR/summary.txt" || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -112,7 +122,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-logs-${{ inputs.environment }}
+          name: acceptance-logs-${{ inputs.environment || 'staging' }}
           path: acceptance-logs/
           retention-days: 14
           if-no-files-found: ignore
@@ -120,6 +130,38 @@ jobs:
       # A failed create leaves its cluster out of the state, so no destroy
       # step deletes it.
       - name: Sweep clusters of this run
+        id: sweep_after
         if: always()
         timeout-minutes: 35
         run: make sweep
+
+      # The job limit cancels a run, it does not fail it. A manual run
+      # reports only when its notify input is on. The message has the
+      # failure lines of the summary and a warning when the last sweep
+      # failed. The Slack workflow behind the webhook adds the bold labels
+      # and the mention of the maintainers, and shows the values as plain
+      # text.
+      - name: Report the failure to Slack
+        if: (failure() || cancelled()) && (github.event_name == 'schedule' || inputs.notify)
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_KIND: ${{ github.event_name == 'schedule' && 'nightly' || 'manual' }}
+          ENVIRONMENT: ${{ inputs.environment || 'staging' }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SWEEP_AFTER: ${{ steps.sweep_after.outcome }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::warning::SLACK_WEBHOOK_URL is not set, so no one gets the failure report."
+            exit 0
+          fi
+          details=$(grep -E '^\s*--- FAIL|^FAIL\s|^panic: |^\s+running tests:|^\s+Test\w+ \(' \
+            "$LOG_DIR/summary.txt" 2>/dev/null | sed -E 's/^\s+//; s/\t/ /g; s/^/• /' || true)
+          [ -n "$details" ] || details="• No test failed: a step failed or the run stopped. The run shows which."
+          if [ "$SWEEP_AFTER" != success ]; then
+            details+=$'\n'"• ⚠️ The last sweep failed: test clusters can still run and cost money."
+          fi
+          title="$RUN_KIND on $ENVIRONMENT · commit ${GITHUB_SHA:0:7} · $JOB_STATUS"
+          jq -n --arg title "$title" --arg details "$details" --arg url "$RUN_URL" \
+            '{title: $title, details: $details, run_url: $url}' |
+            curl -sSf -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK_URL"

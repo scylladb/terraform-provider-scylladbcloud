@@ -276,17 +276,19 @@ completes.
 
 ### Acceptance Tests in CI
 
-The `Acceptance tests` workflow runs `make testacc` when you start it from
-the Actions tab (**Run workflow**, from `main`). A run selects the
-environment, `staging` or `lab`, and can set a `-run` filter or run only
-the smoke set.
+The `Acceptance tests` workflow runs `make testacc` on `main` each night
+on `staging`, and when you start it from the Actions tab (**Run
+workflow**, from `main`). A manual run selects the environment, `staging`
+or `lab`, and can set a `-run` filter or run only the smoke set.
 
-The credentials come from the protected GitHub environment with the same
-name. Each environment has its own account. The workflow file lists what
-an environment needs.
+The credentials and the Slack webhook come from the protected GitHub
+environment with the same name. Each environment has its own account. The
+workflow file lists what an environment needs.
 
 Each run sweeps leaked clusters before and after the tests. Only one run
-at a time uses an environment: a new run waits for the current one.
+at a time uses an environment: a new run waits for the current one. A
+failed nightly run posts to Slack. A manual run posts only when you turn
+on its `notify` input.
 
 The make targets run the tests through
 [gotestsum](https://github.com/gotestyourself/gotestsum), from the `tool`
