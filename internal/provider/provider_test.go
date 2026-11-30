@@ -482,8 +482,13 @@ func TestAccScyllaDBCloudCluster_scaleOutFromOutside(t *testing.T) {
 	})
 }
 
+// TestAccScyllaDBCloudCluster_basicGCP leaves encryption_at_rest out, so it
+// also checks the default of a GCP cluster. The enable_ear_gcp feature flag
+// must be on in the target environment.
 func TestAccScyllaDBCloudCluster_basicGCP(t *testing.T) {
 	resourceName := sdkacctest.RandomWithPrefix("basic-gcp")
+	vars := testAccGCPClusterVars(resourceName)
+	delete(vars, "encryption_at_rest")
 
 	var cluster model.Cluster
 
@@ -494,7 +499,7 @@ func TestAccScyllaDBCloudCluster_basicGCP(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: testAccGCPClusterVars(resourceName),
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -505,6 +510,16 @@ func TestAccScyllaDBCloudCluster_basicGCP(t *testing.T) {
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("node_count"),
 						knownvalue.Int32Exact(3),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
+						knownvalue.Bool(true),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
+						knownvalue.StringExact("scylla-gcp"),
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
@@ -620,39 +635,6 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestEnabled(t *testing.T) {
 	})
 }
 
-// TestAccScyllaDBCloudCluster_encryptionAtRestGCP requires the enable_ear_gcp
-// feature flag to be on in the target environment.
-func TestAccScyllaDBCloudCluster_encryptionAtRestGCP(t *testing.T) {
-	acctest.SkipIfShort(t)
-	resourceName := sdkacctest.RandomWithPrefix("ear-gcp")
-	vars := testAccGCPClusterVars(resourceName)
-	vars["encryption_at_rest"] = testAccEncryptionEnabled(true)
-
-	var cluster model.Cluster
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             acctest.CheckClusterDestroyed(t),
-		Steps: []resource.TestStep{
-			{
-				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: vars,
-				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
-						knownvalue.StringExact("scylla-gcp"),
-					),
-				},
-				Check: resource.ComposeTestCheckFunc(
-					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
-				),
-			},
-		},
-	})
-}
-
 // TestAccScyllaDBCloudCluster_encryptionAtRestCMK needs a customer-managed key
 // created up front in the ScyllaDB Cloud portal; there is no public keys API.
 func TestAccScyllaDBCloudCluster_encryptionAtRestCMK(t *testing.T) {
@@ -753,42 +735,6 @@ func TestAccScyllaDBCloudCluster_defaultsAWS(t *testing.T) {
 				ConfigDirectory: testAccClusterDir,
 				ConfigVariables: vars,
 				PlanOnly:        true,
-			},
-		},
-	})
-}
-
-func TestAccScyllaDBCloudCluster_encryptionAtRestDefaultGCP(t *testing.T) {
-	acctest.SkipIfShort(t)
-	resourceName := sdkacctest.RandomWithPrefix("ear-default-gcp")
-	vars := testAccGCPClusterVars(resourceName)
-	delete(vars, "encryption_at_rest")
-
-	var cluster model.Cluster
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { acctest.PreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             acctest.CheckClusterDestroyed(t),
-		Steps: []resource.TestStep{
-			{
-				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: vars,
-				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
-						knownvalue.Bool(true),
-					),
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
-						knownvalue.StringExact("scylla-gcp"),
-					),
-				},
-				Check: resource.ComposeTestCheckFunc(
-					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
-				),
 			},
 		},
 	})
