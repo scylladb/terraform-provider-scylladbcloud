@@ -21,6 +21,11 @@ variable "min_nodes" {
   type = number
 }
 
+variable "replication_factor" {
+  type    = number
+  default = null
+}
+
 variable "backup_retention_days" {
   type    = number
   default = null
@@ -56,6 +61,7 @@ resource "scylladbcloud_cluster" "test" {
   region                = var.region
   node_type             = var.node_type
   min_nodes             = var.min_nodes
+  replication_factor    = var.replication_factor
   scylla_version        = var.scylla_version
   cidr_block            = "10.0.1.0/24"
   enable_dns            = true

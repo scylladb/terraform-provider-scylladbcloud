@@ -47,6 +47,7 @@ var (
 	testAccClusterDir            = config.StaticDirectory("testdata/cluster")
 	testAccClusterXCloudDir      = config.StaticDirectory("testdata/cluster_xcloud")
 	testAccClusterProvider112Dir = config.StaticDirectory("testdata/cluster_provider_1_12")
+	testAccClusterProvider113Dir = config.StaticDirectory("testdata/cluster_provider_1_13")
 	testAccClusterProvider19Dir  = config.StaticDirectory("testdata/cluster_provider_1_9")
 )
 
