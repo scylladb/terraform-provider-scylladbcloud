@@ -1022,17 +1022,7 @@ func clusterDiff(t *testing.T, state *terraform.InstanceState, values map[string
 
 	resource := ResourceCluster()
 	block := resource.CoreConfigSchema()
-
-	attrs := map[string]cty.Value{}
-	for name, ty := range block.ImpliedType().AttributeTypes() {
-		if v, ok := values[name]; ok {
-			attrs[name] = v
-			continue
-		}
-		attrs[name] = cty.NullVal(ty)
-	}
-
-	value := cty.ObjectVal(attrs)
+	value := clusterRawConfig(values)
 	config := terraform.NewResourceConfigShimmed(value, block)
 
 	// Mirror what PlanResourceChange does, so CustomizeDiff sees the same raw
@@ -1043,6 +1033,20 @@ func clusterDiff(t *testing.T, state *terraform.InstanceState, values map[string
 	state.RawConfig = value
 
 	return resource.Diff(context.Background(), state, config, nil)
+}
+
+// clusterRawConfig returns the configuration as Terraform sends it. Attributes
+// that are not in values are null.
+func clusterRawConfig(values map[string]cty.Value) cty.Value {
+	attrs := map[string]cty.Value{}
+	for name, ty := range ResourceCluster().CoreConfigSchema().ImpliedType().AttributeTypes() {
+		if v, ok := values[name]; ok {
+			attrs[name] = v
+			continue
+		}
+		attrs[name] = cty.NullVal(ty)
+	}
+	return cty.ObjectVal(attrs)
 }
 
 // TestEncryptionAtRestPlan drives the real diff path, including CustomizeDiff.
