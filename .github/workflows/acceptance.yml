@@ -1,0 +1,16 @@
+name: Acceptance tests
+
+# Placeholder. GitHub shows the Run workflow button only for a workflow on
+# main. With this file on main, a person can run the real workflow from its
+# branch before it merges. #332 replaces this file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Placeholder. Select the branch with the real workflow in 'Use workflow from'."
