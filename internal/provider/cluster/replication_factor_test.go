@@ -9,6 +9,7 @@ import (
 
 	"github.com/eapache/go-resiliency/retrier"
 	"github.com/hashicorp/go-cty/cty"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -149,6 +150,46 @@ func TestReplicationFactorPlan(t *testing.T) {
 		require.Nil(t, change(diff))
 		require.False(t, diff != nil && diff.RequiresNew())
 	})
+}
+
+func TestReplicationFactorUnknownWarning(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		stateRF  string
+		configRF cty.Value
+		wantWarn bool
+	}{
+		{name: "value in config against state without one", configRF: cty.NumberIntVal(2), wantWarn: true},
+		{name: "no value in config against state without one", configRF: cty.NullVal(cty.Number)},
+		{name: "value in config against state with one", stateRF: "3", configRF: cty.NumberIntVal(2)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := existingClusterState(tt.stateRF, "6")
+			state.RawConfig = clusterRawConfig(map[string]cty.Value{
+				"name":               cty.StringVal("cluster"),
+				"cloud":              cty.StringVal("AWS"),
+				"region":             cty.StringVal("us-east-1"),
+				"node_type":          cty.StringVal("i3.large"),
+				"min_nodes":          cty.NumberIntVal(6),
+				"replication_factor": tt.configRF,
+			})
+
+			diags := replicationFactorUnknownWarning(ResourceCluster().Data(state))
+			if !tt.wantWarn {
+				require.Empty(t, diags)
+				return
+			}
+			require.Len(t, diags, 1)
+			require.Equal(t, diag.Warning, diags[0].Severity)
+			require.Equal(t, "Replication factor of cluster 42 was not checked", diags[0].Summary)
+		})
+	}
 }
 
 func TestSetClusterKVsSetsReplicationFactor(t *testing.T) {

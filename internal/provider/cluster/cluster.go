@@ -1343,16 +1343,41 @@ func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName,
 }
 
 func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	// The update reads the cluster at the end, which writes the real value to
+	// the state. So the check must come first.
+	warns := replicationFactorUnknownWarning(d)
+
 	scyllaClient := meta.(*scylla.Client)
 	if d.HasChange("scaling") {
-		return resourceClusterUpdateScaling(ctx, d, scyllaClient)
+		return append(warns, resourceClusterUpdateScaling(ctx, d, scyllaClient)...)
 	}
 
 	if d.HasChange("min_nodes") {
-		return resourceClusterUpdateMinNodes(ctx, d, meta, scyllaClient)
+		return append(warns, resourceClusterUpdateMinNodes(ctx, d, meta, scyllaClient)...)
 	}
 
-	return nil
+	return warns
+}
+
+// replicationFactorUnknownWarning warns that the plan did not compare the
+// configured replication_factor with the cluster. State written before the
+// attribute existed has no value until the next refresh, and
+// planReplicationFactorChange clears the diff in that case.
+func replicationFactorUnknownWarning(d *schema.ResourceData) diag.Diagnostics {
+	if old, _ := d.GetChange("replication_factor"); old.(int) != 0 {
+		return nil
+	}
+	config := d.GetRawConfig()
+	if config.IsNull() || config.GetAttr("replication_factor").IsNull() {
+		return nil
+	}
+	return diag.Diagnostics{{
+		Severity: diag.Warning,
+		Summary:  fmt.Sprintf("Replication factor of cluster %s was not checked", d.Id()),
+		Detail: "The state has no replication_factor, so the plan did not compare the " +
+			"configured value with the cluster. Run terraform refresh or a plan without " +
+			"-refresh=false. If the value of the cluster is different, that plan replaces the cluster.",
+	}}
 }
 
 func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, meta interface{}, scyllaClient *scylla.Client) diag.Diagnostics {
