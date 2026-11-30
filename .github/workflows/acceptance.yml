@@ -3,8 +3,8 @@ name: Acceptance tests
 # The acceptance tests create real clusters, so they run only when a person
 # starts them from the Actions tab. They never run for a pull request.
 #
-# The job reads its credentials from the "acceptance" environment. Protect
-# it so that only main can use it:
+# The job reads its credentials from the environment that the run selects:
+# lab or staging. Protect each one so that only main can use it:
 #   secrets: SCYLLADB_CLOUD_TOKEN
 #   variables: SCYLLADB_CLOUD_ENDPOINT, and the optional TEST_SCYLLADB_CLOUD_*
 #   values from the Acceptance Tests section in CONTRIBUTING.md.
@@ -15,6 +15,13 @@ name: Acceptance tests
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: Environment with the credentials of the test account
+        type: choice
+        options:
+          - staging
+          - lab
+        default: staging
       run:
         description: Regular expression for go test -run
         default: ".*"
@@ -27,16 +34,19 @@ permissions:
   contents: read
 
 # Two runs on the same account must not overlap: the sweep of one run
-# deletes the clusters of the other run.
+# deletes the clusters of the other run. Each environment has its own
+# account, so runs on different environments can overlap.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
   acceptance:
-    name: acceptance
+    name: acceptance (${{ inputs.environment }})
     runs-on: ubuntu-latest
-    environment: acceptance
+    environment:
+      name: ${{ inputs.environment }}
+      deployment: false
     # Room for both sweeps, the tests and the setup.
     timeout-minutes: 215
     env:
@@ -94,7 +104,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-logs
+          name: acceptance-logs-${{ inputs.environment }}
           path: acceptance-logs/
           retention-days: 14
           if-no-files-found: ignore
