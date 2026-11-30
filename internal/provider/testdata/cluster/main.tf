@@ -26,6 +26,12 @@ variable "replication_factor" {
   default = null
 }
 
+# Each rack gets a /26 subnet, so more than 3 racks need a larger block.
+variable "cidr_block" {
+  type    = string
+  default = "10.0.1.0/24"
+}
+
 variable "backup_retention_days" {
   type    = number
   default = null
@@ -63,7 +69,7 @@ resource "scylladbcloud_cluster" "test" {
   min_nodes             = var.min_nodes
   replication_factor    = var.replication_factor
   scylla_version        = var.scylla_version
-  cidr_block            = "10.0.1.0/24"
+  cidr_block            = var.cidr_block
   enable_dns            = true
   backup_retention_days = var.backup_retention_days
   availability_zone_ids = var.availability_zone_ids
