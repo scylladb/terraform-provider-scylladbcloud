@@ -1,0 +1,55 @@
+name: Coverage
+
+# Measures the coverage of the unit tests with "make cover" and uploads it
+# to Codecov. The settings are in codecov.yml.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request cancels its run. Each main commit gets its
+  # own run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The head commit of the pull request, not the merge commit, so
+          # that the line numbers match the pull request.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Measure coverage
+        run: make cover
+
+      # No "if: always()": a failed test run writes a partial profile, and a
+      # partial upload on main becomes the baseline for later pull requests.
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          # The Codecov CLI version that the action downloads.
+          version: v11.3.1
+          files: coverage.out
+          disable_search: true
+          # disable_search leaves the plugins of the CLI on. Turn them off too.
+          plugins: noop
+          # Pull requests from forks and from Dependabot get no token, and
+          # their upload can fail. A fork's own runs have no Codecov project.
+          fail_ci_if_error: ${{ github.repository == 'scylladb/terraform-provider-scylladbcloud' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}

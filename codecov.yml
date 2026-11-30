@@ -1,0 +1,24 @@
+# Codecov configuration for the upload in .github/workflows/coverage.yml.
+# Reference: https://docs.codecov.com/docs/codecov-yaml
+
+codecov:
+  # The Coverage workflow is the only uploader, so the report does not wait
+  # for the other checks.
+  require_ci_to_pass: false
+  notify:
+    wait_for_ci: false
+
+coverage:
+  status:
+    # Both checks only report. The team has not agreed on a coverage target
+    # yet, so a lower number does not fail a pull request.
+    project:
+      default:
+        target: auto
+        threshold: 1%
+        informational: true
+    patch:
+      default:
+        target: auto
+        threshold: 1%
+        informational: true

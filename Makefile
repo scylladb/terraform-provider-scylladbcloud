@@ -22,6 +22,10 @@ test: pkgs?=./...
 test:
 	go test -timeout=1m -race -run="$(value run)" $(pkgs)
 
+# The unit tests with a coverage profile in coverage.out, for Codecov.
+cover:
+	go test -timeout=2m -race -covermode=atomic -coverprofile=coverage.out ./...
+
 testacc: run?=.*
 testacc: pkgs?=./...
 testacc:
