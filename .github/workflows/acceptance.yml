@@ -82,20 +82,26 @@ jobs:
           # The debug logs go to files, not to the job log: one file for
           # each test, with the Terraform log and the provider log.
           TF_LOG_PATH_MASK: ${{ github.workspace }}/acceptance-logs/%s.log
+          GOTESTSUM_FORMAT: github-actions
+          GOTESTSUM_JSONFILE: ${{ github.workspace }}/acceptance-logs/go-test.json
         run: |
           mkdir -p "$LOG_DIR"
-          set -o pipefail
-          make "$TARGET" run="$RUN" 2>&1 | tee "$LOG_DIR/go-test.log"
+          make "$TARGET" run="$RUN"
 
+      # Shows the result of each test and package. After a go test timeout,
+      # the lines name the tests that hung. The events replay as go test -v
+      # text, and the gotestsum summary is off, so that no line shows twice.
       - name: Write the summary
         if: always()
         run: |
-          [ -f "$LOG_DIR/go-test.log" ] || exit 0
+          [ -f "$LOG_DIR/go-test.json" ] || exit 0
           {
             echo '### Acceptance tests'
             echo '```'
-            # After a go test timeout, these lines name the tests that hung.
-            grep -E '^\s*--- (FAIL|PASS|SKIP)|^(ok|FAIL)\s|^panic: |^\s+running tests:|^\s+Test\w+ \(' "$LOG_DIR/go-test.log" || true
+            go tool gotestsum --format standard-verbose --hide-summary=all \
+              --raw-command -- cat "$LOG_DIR/go-test.json" \
+              | grep -E '^\s*--- (FAIL|PASS|SKIP)|^(ok|FAIL)\s|^panic: |^\s+running tests:|^\s+Test\w+ \(' \
+              | grep -v 'no tests to run' || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
