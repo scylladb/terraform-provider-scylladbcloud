@@ -1,8 +1,13 @@
 package cluster
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	"github.com/eapache/go-resiliency/retrier"
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
@@ -285,6 +290,58 @@ func TestMinNodesPlan(t *testing.T) {
 	}
 }
 
+// TestValidateAvailabilityZoneIDs checks the zones at creation. The plan
+// limits the count to the replication factor, so creation must accept more
+// than three zones.
+func TestValidateAvailabilityZoneIDs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		azIDs   []string
+		wantErr string
+	}{
+		{name: "one zone", azIDs: []string{"use1-az1"}},
+		{name: "four zones", azIDs: []string{"use1-az1", "use1-az2", "use1-az4", "use1-az5"}},
+		{name: "six zones", azIDs: []string{"use1-az1", "use1-az2", "use1-az3", "use1-az4", "use1-az5", "use1-az6"}},
+		{name: "no zones", wantErr: "at least 1 availability zone ID is required"},
+		{name: "duplicate zones", azIDs: []string{"use1-az1", "use1-az1"}, wantErr: "duplicate availability zone IDs are not allowed: [use1-az1]"},
+		{name: "zone not in the region", azIDs: []string{"use1-az1", "usw2-az1"}, wantErr: "usw2-az1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, "/account/7/cloud-account/5/region/1/zones", r.URL.Path)
+				_, _ = w.Write([]byte(`{"data":[` +
+					`{"id":"use1-az1"},{"id":"use1-az2"},{"id":"use1-az3"},` +
+					`{"id":"use1-az4"},{"id":"use1-az5"},{"id":"use1-az6"}]}`))
+			}))
+			defer srv.Close()
+
+			endpoint, err := url.Parse(srv.URL)
+			require.NoError(t, err)
+
+			client := &scylla.Client{
+				Endpoint:   endpoint,
+				Headers:    make(http.Header),
+				HTTPClient: srv.Client(),
+				Retry:      retrier.New(nil, nil),
+				AccountID:  7,
+			}
+
+			err = validateAvailabilityZoneIDs(context.Background(), client, 5, 1, tt.azIDs)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 // TestAvailabilityZonesPlan checks the number of zones against the replication
 // factor that the plan uses.
 func TestAvailabilityZonesPlan(t *testing.T) {
@@ -304,7 +361,7 @@ func TestAvailabilityZonesPlan(t *testing.T) {
 			"cloud":                 cty.StringVal("AWS"),
 			"region":                cty.StringVal("us-east-1"),
 			"node_type":             cty.StringVal("i3.large"),
-			"min_nodes":             cty.NumberIntVal(6),
+			"min_nodes":             cty.NumberIntVal(12),
 			"availability_zone_ids": azIDs,
 			"replication_factor":    rf,
 		}
@@ -331,6 +388,16 @@ func TestAvailabilityZonesPlan(t *testing.T) {
 		{
 			name:   "fewer zones than racks",
 			config: config(zones("use1-az1", "use1-az2"), cty.NumberIntVal(6)),
+		},
+		{
+			name:   "more than three zones for more than three racks",
+			config: config(zones("use1-az1", "use1-az2", "use1-az4", "use1-az5"), cty.NumberIntVal(4)),
+		},
+		{
+			name:   "more zones than racks above three",
+			config: config(zones("use1-az1", "use1-az2", "use1-az3", "use1-az4", "use1-az5"), cty.NumberIntVal(4)),
+			wantErr: "availability_zone_ids must have at most replication_factor (4) zones, got 5; " +
+				"ScyllaDB Cloud puts no rack in the additional zones",
 		},
 		{
 			name:   "new cluster without a value uses the default",

@@ -1575,10 +1575,12 @@ func parseClusterID(d *schema.ResourceData) (int64, diag.Diagnostics) {
 	return clusterID, nil
 }
 
-// validateAvailabilityZoneIDs validates that the provided AZ IDs are valid for the given region.
+// validateAvailabilityZoneIDs validates that the provided AZ IDs are valid for
+// the given region. The upper limit is the replication factor, which the plan
+// checks in validateConfiguredAvailabilityZones.
 func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAccountID, regionID int64, azIDs []string) error {
-	if l := len(azIDs); l < 1 || l > 3 {
-		return fmt.Errorf("at least 1 and at most 3 availability zone IDs are required, got %d", l)
+	if len(azIDs) < 1 {
+		return errors.New("at least 1 availability zone ID is required")
 	}
 
 	// Check for duplicate AZ IDs.

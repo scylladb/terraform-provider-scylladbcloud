@@ -106,7 +106,7 @@ The provider supports horizontal scaling (scale-out and scale-in) via the `min_n
 
 The provider supports specifying exact availability zone placement for cluster nodes using the `availability_zone_ids` field on the `scylladbcloud_cluster` resource. This field is optional and computed — after applying or refreshing state, you can see which availability zones your nodes are placed in.
 
-~> **Note:** You must provide at least two availability zone IDs when using this field.
+~> **Note:** Provide from 1 to `replication_factor` availability zone IDs. ScyllaDB Cloud makes one rack for each replica and puts each rack in one zone. With fewer zones than racks, some zones get more than one rack.
 
 ## Encryption
 
