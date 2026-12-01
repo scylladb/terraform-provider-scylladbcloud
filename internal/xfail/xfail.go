@@ -17,7 +17,8 @@ type T struct {
 
 	mu       sync.Mutex
 	failures []string
-	skipped  []any
+	skipped  bool
+	skipArgs []any
 }
 
 func (x *T) record(msg string) {
@@ -37,14 +38,15 @@ func (x *T) Fatalf(format string, args ...any) { x.Errorf(format, args...); runt
 func (x *T) Parallel() {}
 
 func (x *T) Skip(args ...any) { x.skip(args...) }
-func (x *T) SkipNow()         { x.skip("SkipNow") }
+func (x *T) SkipNow()         { x.skip() }
 func (x *T) Skipf(format string, args ...any) {
 	x.skip(fmt.Sprintf(format, args...))
 }
 
 func (x *T) skip(args ...any) {
 	x.mu.Lock()
-	x.skipped = args
+	x.skipped = true
+	x.skipArgs = args
 	x.mu.Unlock()
 	runtime.Goexit()
 }
@@ -58,7 +60,7 @@ func (x *T) Failed() bool {
 func (x *T) Skipped() bool {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return x.skipped != nil
+	return x.skipped
 }
 
 // Run runs test, which must fail until ticket is done. A failure makes t
@@ -79,7 +81,7 @@ func Run(t *testing.T, ticket string, test func(t *T)) {
 
 	switch {
 	case x.Skipped():
-		t.Skip(x.skipped...)
+		t.Skip(x.skipArgs...)
 	case !x.Failed():
 		t.Fatalf("%s: the test passes now. Remove its xfail mark.", ticket)
 	default:
