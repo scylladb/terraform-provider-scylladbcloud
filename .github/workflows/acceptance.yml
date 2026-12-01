@@ -81,6 +81,8 @@ jobs:
           TARGET: ${{ inputs.short && 'testacc-short' || 'testacc' }}
           # The debug logs go to files, not to the job log: one file for
           # each test, with the Terraform log and the provider log.
+          TF_LOG: DEBUG
+          TF_ACC_LOG: DEBUG
           TF_LOG_PATH_MASK: ${{ github.workspace }}/acceptance-logs/%s.log
           GOTESTSUM_FORMAT: github-actions
           GOTESTSUM_JSONFILE: ${{ github.workspace }}/acceptance-logs/go-test.json

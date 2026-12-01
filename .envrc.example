@@ -1,0 +1,27 @@
+# Variables for the acceptance tests. Copy this file to .envrc and set the
+# values. Git ignores .envrc. See "Acceptance Tests" in CONTRIBUTING.md.
+
+# Required.
+export SCYLLADB_CLOUD_TOKEN=
+export SCYLLADB_CLOUD_ENDPOINT=https://api.cloud.scylladb.com
+
+# Optional. Without it, each run makes a new trace ID.
+# export SCYLLADB_CLOUD_TRACE=
+
+# Optional. Without it, the GCP BYOA test skips.
+# export TEST_SCYLLADB_CLOUD_GCP_BYOA_ID=
+
+# Optional. Without it, the customer-managed key test skips.
+# export TEST_SCYLLADB_CLOUD_EAR_KEY_ID=
+
+# Optional. An AWS VPC in us-east-1 for the VPC peering in basicAWS. Without
+# them, basicAWS skips the VPC peering.
+# export TEST_SCYLLADB_CLOUD_PEER_VPC_ID=
+# export TEST_SCYLLADB_CLOUD_PEER_ACCOUNT_ID=
+# export TEST_SCYLLADB_CLOUD_PEER_CIDR=
+
+# Optional. Debug logs, one file for each test, outside the repository.
+# The directory must exist.
+# export TF_LOG=DEBUG
+# export TF_ACC_LOG=DEBUG
+# export TF_LOG_PATH_MASK=/tmp/tf-acc-logs/%s.log
