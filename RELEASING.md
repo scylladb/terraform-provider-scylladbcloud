@@ -45,14 +45,19 @@ The release title is the version. The release body has, in this order:
 ## How to release
 
 1. Make sure everything for the release is merged to `main`.
-2. Optionally preview it locally: `make release-preview` (see below).
-3. Go to **Actions → release → Run workflow**, choose branch `main`, and
+2. Check that the last run of **Acceptance tests (nightly)** passed. Then
+   start **Actions → Acceptance tests → Run workflow** on `main` with
+   **terraform:** `1.5.7` and **short** ticked, and wait until it
+   passes. It tests the smoke set with the oldest supported Terraform
+   (about 30 minutes).
+3. Optionally preview it locally: `make release-preview` (see below).
+4. Go to **Actions → release → Run workflow**, choose branch `main`, and
    set:
    - **bump:** `auto`, or `patch`, `minor` or `major` to override it.
    - **summary:** an optional paragraph at the top of the release notes.
    - **Dry Run:** tick it to see the preview and the build without
      publishing.
-4. The workflow runs three jobs:
+5. The workflow runs three jobs:
 
    | Job | Takes | Does |
    |---|---|---|
@@ -60,12 +65,12 @@ The release title is the version. The release body has, in this order:
    | `build` | about 7 minutes | Checks the signing key, builds and signs the 16 release files with GoReleaser without publishing them, smoke-tests them, and adds the key and the checksums to the preview. |
    | `publish` | after approval | Waits in the `release` environment. On approval, creates the tag and the release from exactly the files `build` made, then waits until the Registry lists the version. Skipped in a dry run. |
 
-5. Read the preview on the run page. The release title is the version.
+6. Read the preview on the run page. The release title is the version.
    The quoted text under **Release body** is published as the body of the
    release. The preview ends with a checklist. If something is wrong,
    cancel the run or reject the `publish` job. Nothing is published, and
    no tag is created.
-6. The other release owner opens **Review deployments** on the run page and
+7. The other release owner opens **Review deployments** on the run page and
    approves. If they are not available, the person who started the run can
    approve it. Write the reason in the approval comment.
 

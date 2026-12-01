@@ -1,0 +1,20 @@
+name: Acceptance tests (nightly)
+
+# The full set with the latest Terraform, each night.
+on:
+  schedule:
+    - cron: "0 1 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    uses: ./.github/workflows/acceptance.yml
+    with:
+      run_kind: nightly
+      environment: staging
+      terraform: latest
+      short: false
+      notify: true
+    secrets: inherit
