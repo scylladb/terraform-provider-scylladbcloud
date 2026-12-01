@@ -20,7 +20,8 @@ We welcome contributions to this repository. Here are some guidelines to follow 
 - The maintainers will review your pull request and may request changes or ask questions.
     - Try to rebase your PR against main on a regular basis.
     - Try to avoid merging in main your branch instead of rebasing.
-- Merge your PR after getting at least one approval (two are preferable on larger PRs).
+- Add your PR to the merge queue after getting at least one approval (two are preferable on larger PRs).
+  The queue rebases the PR on `main`, runs the required checks again, and merges the PR when they pass.
 
 ## PR titles
 
