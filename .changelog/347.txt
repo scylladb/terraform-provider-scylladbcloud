@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_allowlist_rule, resource/scylladbcloud_cluster_connection, resource/scylladbcloud_vpc_peering: Read the resource also when the account has a cluster with no active node, such as a cluster whose create failed
+```
