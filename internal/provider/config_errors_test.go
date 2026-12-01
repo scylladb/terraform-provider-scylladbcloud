@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 // The tests in this file plan invalid configurations with the real Terraform
@@ -37,9 +38,12 @@ type configCase struct {
 	config string
 	// providerArgs replaces the default token argument of the provider block.
 	providerArgs string
-	// err is a part of the error message, as literal text. Empty means
-	// that the plan must succeed.
+	// err is a part of the error output, as literal text. Empty means that
+	// the plan must succeed.
 	err string
+	// xfail is the ticket that adds the missing check. The case runs with
+	// xfail.Run: it must fail until the ticket is done.
+	xfail string
 }
 
 func clusterConfig(body string) string {
@@ -72,10 +76,15 @@ func runConfigCases(t *testing.T, cases []configCase) {
 				step.ExpectError = regexp.MustCompile(regexp.QuoteMeta(tc.err))
 			}
 
-			resource.UnitTest(t, resource.TestCase{
+			testCase := resource.TestCase{
 				ProtoV5ProviderFactories: protoV5ProviderFactories,
 				Steps:                    []resource.TestStep{step},
-			})
+			}
+			if tc.xfail != "" {
+				xfail.Run(t, tc.xfail, func(t *xfail.T) { resource.UnitTest(t, testCase) })
+				return
+			}
+			resource.UnitTest(t, testCase)
 		})
 	}
 }
@@ -264,5 +273,66 @@ func TestConnectionConfigErrors(t *testing.T) {
   }
 }
 `, err: `data keys must be lowercase: RamArn`},
+	})
+}
+
+// The provider accepts these invalid values at plan, and only the API
+// rejects them at apply. Each case states the error that the plan must give:
+// the error output names the invalid value or argument.
+func TestMissingConfigChecks(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "unknown user_api_interface", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  user_api_interface = "MONGODB"
+`), err: `MONGODB`},
+		{name: "unknown alternator_write_isolation", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = "sometimes"
+`), err: `sometimes`},
+		{name: "cluster cidr_block not a CIDR", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  cidr_block = "10.0.1.0"
+`), err: `10.0.1.0`},
+		{name: "byoa_id on GCP", xfail: "CLOUD-5786", config: clusterConfig(`
+  name      = "invalid"
+  cloud     = "GCP"
+  region    = "us-central1"
+  node_type = "n2-highmem-2"
+  min_nodes = 3
+  byoa_id   = 1
+`), err: `byoa_id`},
+		{name: "allowlist cidr_block not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_allowlist_rule" "test" {
+  cluster_id = 1
+  cidr_block = "10.0.1.0"
+}
+`, err: `10.0.1.0`},
+		{name: "vpc peering peer_cidr_blocks not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_vpc_peering" "test" {
+  cluster_id       = 1
+  datacenter       = "AWS_US_EAST_1"
+  peer_vpc_id      = "vpc-1"
+  peer_cidr_blocks = ["10.1.0.0"]
+  peer_region      = "us-east-1"
+  peer_account_id  = "123456789012"
+}
+`, err: `10.1.0.0`},
+		{name: "unknown connection type", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "AWS_US_EAST_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_CARRIER_PIGEON"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `AWS_CARRIER_PIGEON`},
+		{name: "unknown connection datacenter", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "MARS_NORTH_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_TGW_ATTACHMENT"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `MARS_NORTH_1`},
 	})
 }
