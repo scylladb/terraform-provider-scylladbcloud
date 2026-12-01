@@ -227,6 +227,28 @@ in the peer VPC.
 The sweeper reports a cluster as deleted only when its delete request
 completes.
 
+### Acceptance Tests in CI
+
+The `Acceptance tests` workflow runs `make testacc` when you start it from
+the Actions tab (**Run workflow**, from `main`). A run selects the
+environment, `staging` or `lab`, and can set a `-run` filter or run only
+the smoke set.
+
+The credentials come from the protected GitHub environment with the same
+name. Each environment has its own account. The workflow file lists what
+an environment needs.
+
+Each run sweeps leaked clusters before and after the tests. Only one run
+at a time uses an environment: a new run waits for the current one.
+
+The make targets run the tests through
+[gotestsum](https://github.com/gotestyourself/gotestsum), from the `tool`
+list in `go.mod`. During a run, the job log shows each test when it ends,
+and its output opens on a click. The run summary lists the result of each
+test and the output of the failed tests. The
+`acceptance-logs-<environment>` artifact has all the test events in
+`go-test.json` and one debug log for each test.
+
 List all available acceptance tests:
 
 ```bash
