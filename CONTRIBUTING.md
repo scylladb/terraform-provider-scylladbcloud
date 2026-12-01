@@ -152,6 +152,13 @@ Run unit tests with:
 make test
 ```
 
+The tests in `internal/provider/config_errors_test.go` plan invalid
+configurations with Terraform and check the error that the user sees. They
+use a fake API and create nothing. They use the `terraform` binary in
+`PATH`, or download the latest version when `PATH` has none. Add a case
+there when you add a validator, a `ConflictsWith` rule or a check in
+`CustomizeDiff`.
+
 ## Acceptance Tests
 
 Acceptance tests create real resources in ScyllaDB Cloud, so they require valid credentials and may incur costs.
