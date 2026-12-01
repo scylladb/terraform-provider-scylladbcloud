@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/compare"
-	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/acctest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
@@ -29,8 +30,7 @@ func testAccCheckClusterReplicationFactor(cluster *model.Cluster, want int64) re
 }
 
 func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("rf-aws")
+	resourceName := sdkacctest.RandomWithPrefix("rf-aws")
 
 	var cluster model.Cluster
 
@@ -55,9 +55,9 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 	}
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
 				// 4 is not a multiple of 3, so the plan checks min_nodes
@@ -81,7 +81,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 					testAccCheckClusterReplicationFactor(&cluster, 2),
 				),
 			},
@@ -135,15 +135,14 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 }
 
 func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("rf-xcloud-aws")
+	resourceName := sdkacctest.RandomWithPrefix("rf-xcloud-aws")
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
@@ -178,7 +177,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 					testAccCheckClusterReplicationFactor(&cluster, 2),
 				),
 			},
@@ -194,8 +193,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 // ~/.terraformrc before running this. An override wins over the version pin
 // below and would silently test the local build against itself.
 func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("rf-upgrade")
+	resourceName := sdkacctest.RandomWithPrefix("rf-upgrade")
 
 	var cluster model.Cluster
 
@@ -220,8 +218,8 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 	}
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:     func() { testAccPreCheck(t) },
-		CheckDestroy: testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		PreCheck:     func() { acctest.PreCheck(t) },
+		CheckDestroy: acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
 				ExternalProviders: map[string]resource.ExternalProvider{
@@ -260,7 +258,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 					testAccCheckClusterReplicationFactor(&cluster, 3),
 				),
 			},
