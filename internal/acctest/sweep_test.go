@@ -73,11 +73,12 @@ func TestSweepClustersDeletesNetworkFirst(t *testing.T) {
 	})
 	srv.Reply(http.MethodDelete, "/account/1/cluster/1/network/vpc/peer/7", nil)
 	srv.Reply(http.MethodDelete, "/account/1/cluster/1/network/vpc/connection/9", nil)
-	// The peering delete is an open cluster request until it completes.
-	srv.Reply(http.MethodGet, "/account/1/cluster/1/request", []model.ClusterRequest{{ID: 20, Status: "IN_PROGRESS"}})
-	srv.Sequence(http.MethodGet, "/account/1/cluster/request/20",
-		scyllatest.Response{Data: model.ClusterRequest{ID: 20, Status: "IN_PROGRESS"}},
-		scyllatest.Response{Data: model.ClusterRequest{ID: 20, Status: "COMPLETED"}},
+	// A housekeeping request stays QUEUED. The sweeper must not wait for it.
+	srv.Reply(http.MethodGet, "/account/1/cluster/1/request", []model.ClusterRequest{{ID: 20, RequestType: "CQL_SSL_CERT_CHECK", Status: "QUEUED"}})
+	srv.Sequence(http.MethodGet, "/account/1/cluster/1/network/vpc/peer/7",
+		scyllatest.Response{Data: model.VPCPeering{ID: 7, Status: "DELETING"}},
+		// Lab answers a deleted peering with this error and HTTP status 200.
+		scyllatest.Response{Status: http.StatusOK, Error: "041141"},
 	)
 	srv.Sequence(http.MethodGet, "/account/1/cluster/1/network/vpc/connection/9",
 		scyllatest.Response{Data: model.ClusterConnection{ID: 9, Status: "DELETING"}},
@@ -98,7 +99,7 @@ func TestSweepClustersDeletesNetworkFirst(t *testing.T) {
 	for _, want := range []string{
 		"DELETE /account/1/cluster/1/network/vpc/peer/7",
 		"DELETE /account/1/cluster/1/network/vpc/connection/9",
-		"GET /account/1/cluster/request/20",
+		"GET /account/1/cluster/1/network/vpc/peer/7",
 		"GET /account/1/cluster/1/network/vpc/connection/9",
 		"POST /account/1/cluster/1/delete",
 	} {
