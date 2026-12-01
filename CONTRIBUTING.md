@@ -152,6 +152,27 @@ Run unit tests with:
 make test
 ```
 
+The tests in `internal/provider/config_errors_test.go` plan invalid
+configurations with Terraform and check the error that the user sees. They
+use a fake API and create nothing. They use the `terraform` binary in
+`PATH`, or download the latest version when `PATH` has none. Add a case
+there when you add a validator, a `ConflictsWith` rule or a check in
+`CustomizeDiff`. A case with `xfail` is an expected failure: the plan
+accepts its invalid value today, so the test reports it as skipped. When
+you add its check, the case passes and the test fails: remove `xfail`, and
+set `err` to the exact message.
+
+Any test can mark an expected failure with `xfail.Run` from
+`internal/xfail`. It works like a strict `xfail` in pytest: a failure
+skips the test, and a pass fails it. Give it the ticket that fixes the
+failure:
+
+```go
+xfail.Run(t, "CLOUD-5786", func(t *xfail.T) {
+	resource.UnitTest(t, testCase)
+})
+```
+
 ## Acceptance Tests
 
 Acceptance tests create real resources in ScyllaDB Cloud, so they require valid credentials and may incur costs.
