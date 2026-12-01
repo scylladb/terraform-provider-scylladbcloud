@@ -158,6 +158,11 @@ Acceptance tests create real resources in ScyllaDB Cloud, so they require valid 
 
 ### Environment Variables
 
+`.envrc.example` lists these variables. Copy it to `.envrc`, set the
+values, and load it with `source .envrc` or with
+[direnv](https://direnv.net/). Git ignores `.envrc`, so your token stays
+out of the repository.
+
 | Variable | Description | Required |
 |----------|-------------|----------|
 | `SCYLLADB_CLOUD_TOKEN` | API token for authentication | Yes |
@@ -191,6 +196,27 @@ Run a specific test:
 ```bash
 make testacc run=TestAccScyllaDBCloudCluster_basicAWS
 ```
+
+List all acceptance tests:
+
+```bash
+make list-testacc
+```
+
+The debug logs are off by default, because they are very long. To write
+them to one file for each test, set the log level and a path with `%s`,
+which Terraform replaces with the test name. Keep the logs out of the
+repository, because they contain API requests:
+
+```bash
+mkdir -p /tmp/tf-acc-logs
+TF_LOG=DEBUG TF_ACC_LOG=DEBUG TF_LOG_PATH_MASK=/tmp/tf-acc-logs/%s.log \
+  make testacc run=TestAccScyllaDBCloudCluster_basicAWS
+```
+
+`TF_LOG` sets the level of the provider log and `TF_ACC_LOG` sets the level
+of the Terraform log. Without `TF_LOG_PATH_MASK`, the logs go to the test
+output.
 
 The Terraform configurations of the acceptance tests are in
 `internal/provider/testdata`, not in Go strings. Most tests use
@@ -248,9 +274,3 @@ and its output opens on a click. The run summary lists the result of each
 test and the output of the failed tests. The
 `acceptance-logs-<environment>` artifact has all the test events in
 `go-test.json` and one debug log for each test.
-
-List all available acceptance tests:
-
-```bash
-make list-acc-tests
-```
