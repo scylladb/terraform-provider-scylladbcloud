@@ -28,6 +28,17 @@ variable "peer_region" {
   default = null
 }
 
+# An AWS transit gateway in the region of the cluster, shared with ScyllaDB
+# Cloud by the RAM share in ram_arn. cidr is the network behind it.
+variable "tgw" {
+  type = object({
+    id      = string
+    ram_arn = string
+    cidr    = string
+  })
+  default = null
+}
+
 resource "scylladbcloud_allowlist_rule" "test" {
   count = var.allowlist_cidr == null ? 0 : 1
 
@@ -52,4 +63,18 @@ resource "scylladbcloud_vpc_peering" "test" {
   peer_region      = coalesce(var.peer_region, var.region)
   peer_account_id  = var.peer.account_id
   allow_cql        = true
+}
+
+resource "scylladbcloud_cluster_connection" "test" {
+  count = var.tgw == null ? 0 : 1
+
+  cluster_id = scylladbcloud_cluster.test.cluster_id
+  datacenter = scylladbcloud_cluster.test.datacenter
+  name       = var.name
+  type       = "AWS_TGW_ATTACHMENT"
+  cidrlist   = [var.tgw.cidr]
+  data = {
+    tgwid  = var.tgw.id
+    ramarn = var.tgw.ram_arn
+  }
 }

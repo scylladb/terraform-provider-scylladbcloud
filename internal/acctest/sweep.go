@@ -168,7 +168,7 @@ func awaitConnectionDeleted(ctx context.Context, c *scylla.Client, clusterID, co
 	for {
 		conn, err := c.GetClusterConnection(ctx, clusterID, connID)
 		switch {
-		case scylla.IsNotFound(err), scylla.IsClusterConnectionDeletedErr(err):
+		case isGone(err), scylla.IsClusterConnectionDeletedErr(err):
 			return nil
 		case err != nil:
 			return fmt.Errorf("cannot read connection %d: %w", connID, err)

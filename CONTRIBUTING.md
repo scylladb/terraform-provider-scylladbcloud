@@ -230,6 +230,7 @@ out of the repository.
 | `TEST_SCYLLADB_CLOUD_EAR_KEY_ID` | Customer-managed key ID for encryption at rest | For the encryption key tests only |
 | `TEST_SCYLLADB_CLOUD_PEER_VPC_ID`, `TEST_SCYLLADB_CLOUD_PEER_ACCOUNT_ID`, `TEST_SCYLLADB_CLOUD_PEER_CIDR` | An AWS VPC in `us-east-1` for the VPC peering in `basicAWS`. Its CIDR must not overlap `10.0.0.0/16`, the range of the test clusters | No. Without them, `basicAWS` skips the VPC peering |
 | `TEST_SCYLLADB_CLOUD_REGION_PEER_VPC_ID`, `TEST_SCYLLADB_CLOUD_REGION_PEER_ACCOUNT_ID`, `TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR`, `TEST_SCYLLADB_CLOUD_REGION_PEER_REGION` | An AWS VPC in a region where ScyllaDB Cloud does not deploy clusters, such as `eu-central-2`, and that region. Its CIDR must not overlap `10.0.0.0/16`, the range of the test clusters | No. Without them, `TestAccScyllaDBCloudVPCPeering_awsPeerRegion` skips |
+| `TEST_SCYLLADB_CLOUD_TGW_ID`, `TEST_SCYLLADB_CLOUD_TGW_RAM_ARN`, `TEST_SCYLLADB_CLOUD_TGW_CIDR` | An AWS transit gateway in `us-east-1` for the cluster connection in `basicAWS`, the ARN of the RAM share that shares it with the ScyllaDB Cloud account, and the CIDR of the network behind it. The gateway must accept shared attachments automatically. The CIDR must not overlap `10.0.0.0/16` | No. Without them, `basicAWS` skips the cluster connection |
 
 ### Running Acceptance Tests
 

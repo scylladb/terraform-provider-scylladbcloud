@@ -27,6 +27,12 @@ export SCYLLADB_CLOUD_ENDPOINT=https://api.cloud.scylladb.com
 # export TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR=
 # export TEST_SCYLLADB_CLOUD_REGION_PEER_REGION=
 
+# Optional. An AWS transit gateway in us-east-1 for the cluster connection
+# in basicAWS. Without them, basicAWS skips the cluster connection.
+# export TEST_SCYLLADB_CLOUD_TGW_ID=
+# export TEST_SCYLLADB_CLOUD_TGW_RAM_ARN=
+# export TEST_SCYLLADB_CLOUD_TGW_CIDR=
+
 # Optional. Debug logs, one file for each test, outside the repository.
 # The directory must exist.
 # export TF_LOG=DEBUG
