@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/compare"
@@ -52,70 +53,137 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 		config.StringVariable("use1-az6"),
 	)
 
+	create := resource.TestStep{
+		// 4 is not a multiple of 3, so the plan checks min_nodes against the
+		// configured replication factor. ScyllaDB Cloud creates no Standard
+		// cluster with fewer than 3 nodes.
+		ConfigDirectory: testAccClusterDir,
+		ConfigVariables: vars(4),
+		ConfigStateChecks: []statecheck.StateCheck{
+			clusterIDCompare.AddStateValue(
+				"scylladbcloud_cluster.test",
+				tfjsonpath.New("cluster_id"),
+			),
+			statecheck.ExpectKnownValue(
+				"scylladbcloud_cluster.test",
+				tfjsonpath.New("replication_factor"),
+				knownvalue.Int64Exact(2),
+			),
+			statecheck.ExpectKnownValue(
+				"scylladbcloud_cluster.test",
+				tfjsonpath.New("node_count"),
+				knownvalue.Int64Exact(4),
+			),
+		},
+		Check: resource.ComposeTestCheckFunc(
+			acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
+			testAccCheckClusterReplicationFactor(&cluster, 2),
+		),
+	}
+
+	afterImport := []resource.TestStep{
+		{
+			// A scale-out keeps the same number of nodes in each rack.
+			ConfigDirectory: testAccClusterDir,
+			ConfigVariables: vars(6),
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+				},
+			},
+			ConfigStateChecks: []statecheck.StateCheck{
+				clusterIDCompare.AddStateValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("cluster_id"),
+				),
+				statecheck.ExpectKnownValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("node_count"),
+					knownvalue.Int64Exact(6),
+				),
+			},
+		},
+		{
+			ConfigDirectory: testAccClusterDir,
+			ConfigVariables: vars(5),
+			PlanOnly:        true,
+			ExpectError:     regexp.MustCompile(`min_nodes must be a multiple of replication_factor \(2\), got 5`),
+		},
+		{
+			ConfigDirectory: testAccClusterDir,
+			ConfigVariables: tooManyZones,
+			PlanOnly:        true,
+			ExpectError:     regexp.MustCompile(`availability_zone_ids must have at most replication_factor \(2\) zones, got 3`),
+		},
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories,
+		TerraformVersionChecks:   testAccImportBlockVersion,
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
+		// The import comes before the scale-out. The read at the end of a
+		// resize can miss the private IPs of the new nodes, and an import
+		// then finds more.
+		Steps: slices.Concat(
+			[]resource.TestStep{create},
+			testAccClusterImportSteps(testAccClusterDir, vars(4)),
+			afterImport,
+		),
+	})
+}
+
+// TestAccScyllaDBCloudCluster_replicationFactorFourZonesAWS creates a cluster
+// with more than three racks, each in its own zone. ScyllaDB Cloud accepts up
+// to six.
+func TestAccScyllaDBCloudCluster_replicationFactorFourZonesAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("rf4-aws")
+
+	var cluster model.Cluster
+
+	vars := testAccAWSClusterVars(resourceName)
+	vars["min_nodes"] = config.IntegerVariable(4)
+	vars["replication_factor"] = config.IntegerVariable(4)
+	vars["cidr_block"] = config.StringVariable("10.0.0.0/23")
+	vars["availability_zone_ids"] = config.SetVariable(
+		config.StringVariable("use1-az1"),
+		config.StringVariable("use1-az2"),
+		config.StringVariable("use1-az4"),
+		config.StringVariable("use1-az6"),
+	)
+
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
 		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				// 4 is not a multiple of 3, so the plan checks min_nodes
-				// against the configured replication factor. ScyllaDB Cloud
-				// creates no Standard cluster with fewer than 3 nodes.
 				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: vars(4),
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
-					clusterIDCompare.AddStateValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("cluster_id"),
-					),
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("replication_factor"),
-						knownvalue.Int64Exact(2),
+						knownvalue.Int64Exact(4),
 					),
+					// A read returns every configured zone, so the next plan
+					// does not replace the cluster.
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
-						tfjsonpath.New("node_count"),
-						knownvalue.Int64Exact(4),
+						tfjsonpath.New("availability_zone_ids"),
+						knownvalue.SetExact([]knownvalue.Check{
+							knownvalue.StringExact("use1-az1"),
+							knownvalue.StringExact("use1-az2"),
+							knownvalue.StringExact("use1-az4"),
+							knownvalue.StringExact("use1-az6"),
+						}),
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
 					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
-					testAccCheckClusterReplicationFactor(&cluster, 2),
+					testAccCheckClusterReplicationFactor(&cluster, 4),
 				),
-			},
-			{
-				// A scale-out keeps the same number of nodes in each rack.
-				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: vars(6),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
-					},
-				},
-				ConfigStateChecks: []statecheck.StateCheck{
-					clusterIDCompare.AddStateValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("cluster_id"),
-					),
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("node_count"),
-						knownvalue.Int64Exact(6),
-					),
-				},
-			},
-			{
-				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: vars(5),
-				PlanOnly:        true,
-				ExpectError:     regexp.MustCompile(`min_nodes must be a multiple of replication_factor \(2\), got 5`),
-			},
-			{
-				ConfigDirectory: testAccClusterDir,
-				ConfigVariables: tooManyZones,
-				PlanOnly:        true,
-				ExpectError:     regexp.MustCompile(`availability_zone_ids must have at most replication_factor \(2\) zones, got 3`),
 			},
 		},
 	})
@@ -127,22 +195,25 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 
 	var cluster model.Cluster
 
+	vars := config.Variables{
+		"name":               config.StringVariable(resourceName),
+		"replication_factor": config.IntegerVariable(2),
+		// One zone for each rack.
+		"availability_zone_ids": config.SetVariable(
+			config.StringVariable("use1-az2"),
+			config.StringVariable("use1-az4"),
+		),
+	}
+
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
+		TerraformVersionChecks:   testAccImportBlockVersion,
 		CheckDestroy:             acctest.CheckClusterDestroyed(t),
-		Steps: []resource.TestStep{
+		Steps: append([]resource.TestStep{
 			{
 				ConfigDirectory: testAccClusterXCloudDir,
-				ConfigVariables: config.Variables{
-					"name":               config.StringVariable(resourceName),
-					"replication_factor": config.IntegerVariable(2),
-					// One zone for each rack.
-					"availability_zone_ids": config.SetVariable(
-						config.StringVariable("use1-az2"),
-						config.StringVariable("use1-az4"),
-					),
-				},
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -155,7 +226,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 					testAccCheckClusterReplicationFactor(&cluster, 2),
 				),
 			},
-		},
+		}, testAccClusterImportSteps(testAccClusterXCloudDir, vars)...),
 	})
 }
 
