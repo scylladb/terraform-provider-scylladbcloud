@@ -145,7 +145,6 @@ func TestAccScyllaDBCloudCluster_replicationFactorFourZonesAWS(t *testing.T) {
 	vars := testAccAWSClusterVars(resourceName)
 	vars["min_nodes"] = config.IntegerVariable(4)
 	vars["replication_factor"] = config.IntegerVariable(4)
-	vars["cidr_block"] = config.StringVariable("10.0.0.0/23")
 	vars["availability_zone_ids"] = config.SetVariable(
 		config.StringVariable("use1-az1"),
 		config.StringVariable("use1-az2"),
@@ -192,18 +191,15 @@ func TestAccScyllaDBCloudCluster_replicationFactorFourZonesAWS(t *testing.T) {
 func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
 	resourceName := acctest.RandomName("rf-xcloud-aws")
+	vars := testAccClusterNameVars(resourceName)
+	vars["replication_factor"] = config.IntegerVariable(2)
+	// One zone for each rack.
+	vars["availability_zone_ids"] = config.SetVariable(
+		config.StringVariable("use1-az2"),
+		config.StringVariable("use1-az4"),
+	)
 
 	var cluster model.Cluster
-
-	vars := config.Variables{
-		"name":               config.StringVariable(resourceName),
-		"replication_factor": config.IntegerVariable(2),
-		// One zone for each rack.
-		"availability_zone_ids": config.SetVariable(
-			config.StringVariable("use1-az2"),
-			config.StringVariable("use1-az4"),
-		),
-	}
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
@@ -257,7 +253,7 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 			{
 				// The configuration pins provider 1.13.
 				ConfigDirectory: testAccClusterProvider113Dir,
-				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
+				ConfigVariables: testAccClusterNameVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",

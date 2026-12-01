@@ -54,19 +54,30 @@ var (
 	testAccClusterProvider19Dir  = config.StaticDirectory("testdata/cluster_provider_1_9")
 )
 
+// testAccClusterNameVars returns the variables that each cluster
+// configuration in testdata needs: the name, and a CIDR block that no other
+// test cluster uses.
+func testAccClusterNameVars(name string) config.Variables {
+	return config.Variables{
+		"name":       config.StringVariable(name),
+		"cidr_block": config.StringVariable(acctest.ClusterCIDR(name)),
+	}
+}
+
 // testAccAWSClusterVars returns the variables of testAccClusterDir for the
 // usual AWS cluster: 3 i3.large nodes, no backups and no encryption at rest.
 // A test changes a copy to set other values.
 func testAccAWSClusterVars(name string) config.Variables {
-	return config.Variables{
-		"name":                  config.StringVariable(name),
+	v := testAccClusterNameVars(name)
+	maps.Copy(v, config.Variables{
 		"cloud":                 config.StringVariable("AWS"),
 		"region":                config.StringVariable("us-east-1"),
 		"node_type":             config.StringVariable("i3.large"),
 		"min_nodes":             config.IntegerVariable(3),
 		"backup_retention_days": config.IntegerVariable(0),
 		"encryption_at_rest":    testAccEncryptionEnabled(false),
-	}
+	})
+	return v
 }
 
 // testAccGCPClusterVars is testAccAWSClusterVars for GCP.
@@ -410,13 +421,13 @@ func TestAccScyllaDBCloudVPCPeering_awsPeerRegion(t *testing.T) {
 func TestAccScyllaDBCloudCluster_xcloudAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
 	resourceName := acctest.RandomName("xcloud-aws")
-	vars := config.Variables{"name": config.StringVariable(resourceName)}
-	updated := config.Variables{
-		"name":               config.StringVariable(resourceName),
+	vars := testAccClusterNameVars(resourceName)
+	updated := maps.Clone(vars)
+	maps.Copy(updated, config.Variables{
 		"min_gb":             config.IntegerVariable(400),
 		"target_utilization": config.FloatVariable(0.8),
 		"vcpu_min":           config.IntegerVariable(7),
-	}
+	})
 	policyPath := tfjsonpath.New("scaling").AtSliceIndex(0)
 
 	var cluster model.Cluster
@@ -1027,7 +1038,7 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestNoDiffOnUpgrade(t *testing.T) {
 			{
 				// The configuration pins provider 1.12.
 				ConfigDirectory: testAccClusterProvider112Dir,
-				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
+				ConfigVariables: testAccClusterNameVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -1080,7 +1091,7 @@ func TestAccScyllaDBCloudCluster_migrationV1ToV2(t *testing.T) {
 				// The configuration pins provider 1.9, the last release with
 				// the v1 schema.
 				ConfigDirectory: testAccClusterProvider19Dir,
-				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
+				ConfigVariables: testAccClusterNameVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					nodeCountCompare.AddStateValue(
 						"scylladbcloud_cluster.test",

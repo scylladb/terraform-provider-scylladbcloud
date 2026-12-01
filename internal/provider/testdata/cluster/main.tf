@@ -26,10 +26,10 @@ variable "replication_factor" {
   default = null
 }
 
-# Each rack gets a /26 subnet, so more than 3 racks need a larger block.
+# Each rack gets a /26 subnet. The /23 of acctest.ClusterCIDR has room for
+# 8 racks.
 variable "cidr_block" {
-  type    = string
-  default = "10.0.1.0/24"
+  type = string
 }
 
 variable "backup_retention_days" {

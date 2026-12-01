@@ -117,7 +117,7 @@ func EARKeyID() string {
 
 // AWSPeerVPC returns the AWS VPC for the VPC peering tests, and false when
 // one of its variables is not set. The VPC is in us-east-1, and its CIDR
-// must not overlap the CIDR of the test clusters, 10.0.1.0/24.
+// must not overlap ClusterCIDRs.
 func AWSPeerVPC() (vpcID, accountID, cidr string, ok bool) {
 	vpcID = os.Getenv("TEST_SCYLLADB_CLOUD_PEER_VPC_ID")
 	accountID = os.Getenv("TEST_SCYLLADB_CLOUD_PEER_ACCOUNT_ID")
@@ -127,8 +127,8 @@ func AWSPeerVPC() (vpcID, accountID, cidr string, ok bool) {
 
 // AWSRegionPeerVPC returns the AWS VPC for the VPC peering test of a region
 // where ScyllaDB Cloud does not deploy clusters, such as eu-central-2, and
-// false when one of its variables is not set. Its CIDR must not overlap the
-// CIDR of the test clusters, 10.0.1.0/24.
+// false when one of its variables is not set. Its CIDR must not overlap
+// ClusterCIDRs.
 func AWSRegionPeerVPC() (vpcID, accountID, cidr, region string, ok bool) {
 	vpcID = os.Getenv("TEST_SCYLLADB_CLOUD_REGION_PEER_VPC_ID")
 	accountID = os.Getenv("TEST_SCYLLADB_CLOUD_REGION_PEER_ACCOUNT_ID")
