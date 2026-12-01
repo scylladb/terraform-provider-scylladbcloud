@@ -2,10 +2,12 @@ package provider
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/compare"
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	sdkacctest "github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -30,29 +32,26 @@ func testAccCheckClusterReplicationFactor(cluster *model.Cluster, want int64) re
 }
 
 func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
 	resourceName := sdkacctest.RandomWithPrefix("rf-aws")
 
 	var cluster model.Cluster
 
 	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
 
-	config := func(minNodes int) string {
-		return fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = %[2]d
-  replication_factor    = 2
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName, minNodes)
+	vars := func(minNodes int) config.Variables {
+		v := testAccAWSClusterVars(resourceName)
+		v["min_nodes"] = config.IntegerVariable(minNodes)
+		v["replication_factor"] = config.IntegerVariable(2)
+		return v
 	}
+
+	tooManyZones := vars(6)
+	tooManyZones["availability_zone_ids"] = config.SetVariable(
+		config.StringVariable("use1-az2"),
+		config.StringVariable("use1-az4"),
+		config.StringVariable("use1-az6"),
+	)
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
@@ -63,7 +62,8 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 				// 4 is not a multiple of 3, so the plan checks min_nodes
 				// against the configured replication factor. ScyllaDB Cloud
 				// creates no Standard cluster with fewer than 3 nodes.
-				Config: config(4),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars(4),
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -87,7 +87,8 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 			},
 			{
 				// A scale-out keeps the same number of nodes in each rack.
-				Config: config(6),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars(6),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
@@ -106,35 +107,23 @@ func TestAccScyllaDBCloudCluster_replicationFactorAWS(t *testing.T) {
 				},
 			},
 			{
-				Config:      config(5),
-				PlanOnly:    true,
-				ExpectError: regexp.MustCompile(`min_nodes must be a multiple of replication_factor \(2\), got 5`),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars(5),
+				PlanOnly:        true,
+				ExpectError:     regexp.MustCompile(`min_nodes must be a multiple of replication_factor \(2\), got 5`),
 			},
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 6
-  replication_factor    = 2
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  availability_zone_ids = ["use1-az2", "use1-az4", "use1-az6"]
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
-				PlanOnly:    true,
-				ExpectError: regexp.MustCompile(`availability_zone_ids must have at most replication_factor \(2\) zones, got 3`),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: tooManyZones,
+				PlanOnly:        true,
+				ExpectError:     regexp.MustCompile(`availability_zone_ids must have at most replication_factor \(2\) zones, got 3`),
 			},
 		},
 	})
 }
 
 func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
 	resourceName := sdkacctest.RandomWithPrefix("rf-xcloud-aws")
 
 	var cluster model.Cluster
@@ -145,30 +134,16 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  replication_factor    = 2
-
-  scaling {
-    instance_families = ["i4i"]
-    storage_policy {
-      min_gb             = 500
-      target_utilization = 0.75
-    }
-    vcpu_policy {
-      min = 8
-    }
-  }
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory: testAccClusterXCloudDir,
+				ConfigVariables: config.Variables{
+					"name":               config.StringVariable(resourceName),
+					"replication_factor": config.IntegerVariable(2),
+					// One zone for each rack.
+					"availability_zone_ids": config.SetVariable(
+						config.StringVariable("use1-az2"),
+						config.StringVariable("use1-az4"),
+					),
+				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -188,33 +163,21 @@ func TestAccScyllaDBCloudCluster_replicationFactorXCloudAWS(t *testing.T) {
 // TestAccScyllaDBCloudCluster_replicationFactorUpgrade checks that adding
 // replication_factor is backward compatible. 1.13 has no such attribute, so
 // its state is the state every current user has.
-//
-// Note: comment out any dev_overrides for scylladb/scylladbcloud in
-// ~/.terraformrc before running this. An override wins over the version pin
-// below and would silently test the local build against itself.
 func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
+	acctest.SkipIfShort(t)
 	resourceName := sdkacctest.RandomWithPrefix("rf-upgrade")
 
 	var cluster model.Cluster
 
 	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
 
-	config := func(replicationFactor string) string {
-		return fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  %[2]s
+	// The same cluster as testAccClusterProvider113Dir, for the local build.
+	vars := testAccAWSClusterVars(resourceName)
 
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName, replicationFactor)
+	withRF := func(rf int) config.Variables {
+		v := maps.Clone(vars)
+		v["replication_factor"] = config.IntegerVariable(rf)
+		return v
 	}
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -222,14 +185,9 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 		CheckDestroy: acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				ExternalProviders: map[string]resource.ExternalProvider{
-					"scylladbcloud": {
-						// The last version released without replication_factor.
-						VersionConstraint: "1.13",
-						Source:            "scylladb/scylladbcloud",
-					},
-				},
-				Config: config(""),
+				// The configuration pins provider 1.13.
+				ConfigDirectory: testAccClusterProvider113Dir,
+				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -239,7 +197,8 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 			},
 			{
 				ProtoV5ProviderFactories: protoV5ProviderFactories,
-				Config:                   config(""),
+				ConfigDirectory:          testAccClusterDir,
+				ConfigVariables:          vars,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectEmptyPlan(),
@@ -265,7 +224,8 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 			{
 				// Writing down the real value is not a change.
 				ProtoV5ProviderFactories: protoV5ProviderFactories,
-				Config:                   config("replication_factor = 3"),
+				ConfigDirectory:          testAccClusterDir,
+				ConfigVariables:          withRF(3),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectEmptyPlan(),
@@ -284,7 +244,8 @@ func TestAccScyllaDBCloudCluster_replicationFactorUpgrade(t *testing.T) {
 				// keeps min_nodes = 3 valid, so the plan reaches the
 				// replacement.
 				ProtoV5ProviderFactories: protoV5ProviderFactories,
-				Config:                   config("replication_factor = 1"),
+				ConfigDirectory:          testAccClusterDir,
+				ConfigVariables:          withRF(1),
 				PlanOnly:                 true,
 				ExpectNonEmptyPlan:       true,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
