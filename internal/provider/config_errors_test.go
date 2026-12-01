@@ -120,6 +120,19 @@ func TestClusterConfigErrors(t *testing.T) {
 		{name: "replication_factor below 1", config: clusterConfig(clusterBody + `
   replication_factor = 0
 `), err: `replication_factor must be at least 1, got 0`},
+		{name: "min_nodes not a multiple of replication_factor", config: clusterConfig(scalingBody + `
+  node_type          = "i4i.large"
+  min_nodes          = 5
+  replication_factor = 2
+`), err: `min_nodes must be a multiple of replication_factor (2), got 5`},
+		{name: "min_nodes not a multiple of the default replication_factor", config: clusterConfig(scalingBody + `
+  node_type = "i4i.large"
+  min_nodes = 4
+`), err: `min_nodes must be a multiple of replication_factor (3), got 4`},
+		{name: "more availability zones than replication_factor", config: clusterConfig(clusterBody + `
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az1", "use1-az4"]
+`), err: `availability_zone_ids must have at most replication_factor (1) zones, got 2`},
 		{name: "backup_retention_days above 60", config: clusterConfig(clusterBody + `
   backup_retention_days = 61
 `), err: `backup_retention_days must be between 0 and 60, got 61`},
