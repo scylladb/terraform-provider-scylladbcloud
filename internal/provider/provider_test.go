@@ -349,6 +349,60 @@ func testAccResourceID(key string) resource.ImportStateIdFunc {
 	}
 }
 
+// TestAccScyllaDBCloudVPCPeering_awsPeerRegion peers a cluster with the VPC of
+// acctest.AWSRegionPeerVPC, in a region where ScyllaDB Cloud does not deploy
+// clusters. Nobody accepts the peering, which is enough to create, refresh,
+// import and delete it.
+func TestAccScyllaDBCloudVPCPeering_awsPeerRegion(t *testing.T) {
+	acctest.SkipIfShort(t)
+	vpcID, accountID, cidr, region, ok := acctest.AWSRegionPeerVPC()
+	if !ok {
+		t.Skip("the TEST_SCYLLADB_CLOUD_REGION_PEER_* variables are not set")
+	}
+	region = strings.ToLower(region)
+
+	const addr = "scylladbcloud_vpc_peering.test[0]"
+	vars := testAccAWSClusterVars(acctest.RandomName("peer-region"))
+	vars["peer"] = config.ObjectVariable(map[string]config.Variable{
+		"vpc_id":     config.StringVariable(vpcID),
+		"account_id": config.StringVariable(accountID),
+		"cidr":       config.StringVariable(cidr),
+	})
+	vars["peer_region"] = config.StringVariable(region)
+	upper := maps.Clone(vars)
+	upper["peer_region"] = config.StringVariable(strings.ToUpper(region))
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck: func() {
+			acctest.PreCheck(t)
+			// A region with clusters has a region ID, so the create would not
+			// depend on the region name.
+			if acctest.Client(t).Meta.ProviderByName("AWS").RegionByName(region) != nil {
+				t.Fatalf("%q is a ScyllaDB Cloud region, set TEST_SCYLLADB_CLOUD_REGION_PEER_REGION to an AWS region without clusters", region)
+			}
+		},
+		ProtoV5ProviderFactories: protoV5ProviderFactories,
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(addr, tfjsonpath.New("peer_region"), knownvalue.StringExact(region)),
+					statecheck.ExpectKnownValue(addr, tfjsonpath.New("connection_id"), knownvalue.StringRegexp(regexp.MustCompile(`^pcx-`))),
+				},
+			},
+			testAccImportStep(testAccClusterDir, vars, addr),
+			{
+				// The letter case of the region is not a change.
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: upper,
+				PlanOnly:        true,
+			},
+		},
+	})
+}
+
 // TestAccScyllaDBCloudCluster_xcloudAWS also updates the scaling policies in
 // place. No new value needs more capacity. The cluster also does not scale
 // in: vcpu_policy.min is for the whole cluster, and the smallest 3-node i4i

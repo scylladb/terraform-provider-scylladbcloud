@@ -12,13 +12,19 @@ variable "read_cql_auth" {
   default = false
 }
 
-# A VPC in the region of the cluster, in the account of account_id.
+# A VPC in the account of account_id, in peer_region or, by default, in the
+# region of the cluster.
 variable "peer" {
   type = object({
     vpc_id     = string
     account_id = string
     cidr       = string
   })
+  default = null
+}
+
+variable "peer_region" {
+  type    = string
   default = null
 }
 
@@ -43,7 +49,7 @@ resource "scylladbcloud_vpc_peering" "test" {
   datacenter       = scylladbcloud_cluster.test.datacenter
   peer_vpc_id      = var.peer.vpc_id
   peer_cidr_blocks = [var.peer.cidr]
-  peer_region      = var.region
+  peer_region      = coalesce(var.peer_region, var.region)
   peer_account_id  = var.peer.account_id
   allow_cql        = true
 }

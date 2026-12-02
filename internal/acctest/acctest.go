@@ -125,6 +125,18 @@ func AWSPeerVPC() (vpcID, accountID, cidr string, ok bool) {
 	return vpcID, accountID, cidr, vpcID != "" && accountID != "" && cidr != ""
 }
 
+// AWSRegionPeerVPC returns the AWS VPC for the VPC peering test of a region
+// where ScyllaDB Cloud does not deploy clusters, such as eu-central-2, and
+// false when one of its variables is not set. Its CIDR must not overlap the
+// CIDR of the test clusters, 10.0.1.0/24.
+func AWSRegionPeerVPC() (vpcID, accountID, cidr, region string, ok bool) {
+	vpcID = os.Getenv("TEST_SCYLLADB_CLOUD_REGION_PEER_VPC_ID")
+	accountID = os.Getenv("TEST_SCYLLADB_CLOUD_REGION_PEER_ACCOUNT_ID")
+	cidr = os.Getenv("TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR")
+	region = os.Getenv("TEST_SCYLLADB_CLOUD_REGION_PEER_REGION")
+	return vpcID, accountID, cidr, region, vpcID != "" && accountID != "" && cidr != "" && region != ""
+}
+
 // clusterID returns the cluster ID of a scylladbcloud_cluster in the state.
 func clusterID(rs *terraform.ResourceState) (int64, error) {
 	if rs.Primary == nil || rs.Primary.ID == "" {
