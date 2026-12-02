@@ -76,7 +76,10 @@ checks each rule before asking for review. The reviewer checks them again.
    old state.
 3. **No ForceNew means a real Update.** Each field is ForceNew, or Update
    sends the new value to the API. An Update that does nothing or always
-   fails is a bug.
+   fails is a bug. `TestFieldsReplaceOrUpdate` fails for a field without
+   ForceNew until you add it to `inPlaceFields`, with the unit test that
+   shows that the new value reaches the API, or that `CustomizeDiff`
+   replaces the resource. The known bugs are in `brokenFields`.
 4. **The docs say when a change replaces the resource.** Put it in the
    field's `Description`.
 5. **Gone on the server means gone from state.** When the API says that the

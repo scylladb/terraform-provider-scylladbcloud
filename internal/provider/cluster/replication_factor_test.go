@@ -47,19 +47,26 @@ func existingClusterState(rf, minNodes string) *terraform.InstanceState {
 	return &terraform.InstanceState{ID: "42", Attributes: attrs}
 }
 
+// standardConfig is the config of the cluster in existingClusterState. A test
+// adds the attributes that it checks.
+func standardConfig(minNodes int64) map[string]cty.Value {
+	return map[string]cty.Value{
+		"name":      cty.StringVal("cluster"),
+		"cloud":     cty.StringVal("AWS"),
+		"region":    cty.StringVal("us-east-1"),
+		"node_type": cty.StringVal("i3.large"),
+		"min_nodes": cty.NumberIntVal(minNodes),
+	}
+}
+
 // TestReplicationFactorPlan drives the real diff path, including CustomizeDiff.
 func TestReplicationFactorPlan(t *testing.T) {
 	t.Parallel()
 
 	config := func(rf cty.Value) map[string]cty.Value {
-		return map[string]cty.Value{
-			"name":               cty.StringVal("cluster"),
-			"cloud":              cty.StringVal("AWS"),
-			"region":             cty.StringVal("us-east-1"),
-			"node_type":          cty.StringVal("i3.large"),
-			"min_nodes":          cty.NumberIntVal(6),
-			"replication_factor": rf,
-		}
+		c := standardConfig(6)
+		c["replication_factor"] = rf
+		return c
 	}
 
 	existing := func(rf string) *terraform.InstanceState {
@@ -171,14 +178,9 @@ func TestReplicationFactorUnknownWarning(t *testing.T) {
 			t.Parallel()
 
 			state := existingClusterState(tt.stateRF, "6")
-			state.RawConfig = clusterRawConfig(map[string]cty.Value{
-				"name":               cty.StringVal("cluster"),
-				"cloud":              cty.StringVal("AWS"),
-				"region":             cty.StringVal("us-east-1"),
-				"node_type":          cty.StringVal("i3.large"),
-				"min_nodes":          cty.NumberIntVal(6),
-				"replication_factor": tt.configRF,
-			})
+			config := standardConfig(6)
+			config["replication_factor"] = tt.configRF
+			state.RawConfig = clusterRawConfig(config)
 
 			diags := replicationFactorUnknownWarning(ResourceCluster().Data(state))
 			if !tt.wantWarn {
@@ -264,14 +266,9 @@ func TestMinNodesPlan(t *testing.T) {
 	t.Parallel()
 
 	config := func(minNodes int64, rf cty.Value) map[string]cty.Value {
-		return map[string]cty.Value{
-			"name":               cty.StringVal("cluster"),
-			"cloud":              cty.StringVal("AWS"),
-			"region":             cty.StringVal("us-east-1"),
-			"node_type":          cty.StringVal("i3.large"),
-			"min_nodes":          cty.NumberIntVal(minNodes),
-			"replication_factor": rf,
-		}
+		c := standardConfig(minNodes)
+		c["replication_factor"] = rf
+		return c
 	}
 
 	tests := []struct {
@@ -397,15 +394,10 @@ func TestAvailabilityZonesPlan(t *testing.T) {
 	}
 
 	config := func(azIDs, rf cty.Value) map[string]cty.Value {
-		return map[string]cty.Value{
-			"name":                  cty.StringVal("cluster"),
-			"cloud":                 cty.StringVal("AWS"),
-			"region":                cty.StringVal("us-east-1"),
-			"node_type":             cty.StringVal("i3.large"),
-			"min_nodes":             cty.NumberIntVal(12),
-			"availability_zone_ids": azIDs,
-			"replication_factor":    rf,
-		}
+		c := standardConfig(12)
+		c["availability_zone_ids"] = azIDs
+		c["replication_factor"] = rf
+		return c
 	}
 
 	const tooManyZones = "availability_zone_ids must have at most replication_factor (2) zones, got 3; " +
