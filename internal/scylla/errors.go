@@ -28,6 +28,16 @@ func IsDeletedErr(err error) bool {
 	return false
 }
 
+// IsVPCPeeringNotFoundErr reports whether err is API error 041141: "VPC
+// peering connection not found". The API returns it with HTTP status 200 for
+// a VPC peering that was deleted.
+func IsVPCPeeringNotFoundErr(err error) bool {
+	if e := new(APIError); errors.As(err, &e) && e.Code == "041141" {
+		return true
+	}
+	return false
+}
+
 // IsEncryptionDisabledErr reports whether err is API error 041201:
 // "Encryption must be enabled to retrieve cluster public certificate".
 func IsEncryptionDisabledErr(err error) bool {

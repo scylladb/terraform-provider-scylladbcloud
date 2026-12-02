@@ -73,9 +73,14 @@ func SweepClusters(ctx context.Context, c *scylla.Client, logf func(format strin
 
 // sweepNetwork deletes the VPC peerings and the connections of a cluster and
 // waits until they are gone. Only a private cluster has them: the API
-// rejects these calls for other clusters.
+// rejects these calls for other clusters. The cluster list does not give the
+// broadcast type, so sweepNetwork reads it for each cluster.
 func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.Cluster, logf func(format string, args ...any)) error {
-	if cl.BroadcastType != "PRIVATE" {
+	broadcast, err := c.GetClusterBroadcastType(ctx, cl.ID)
+	if err != nil {
+		return fmt.Errorf("cannot read the broadcast type: %w", err)
+	}
+	if broadcast != "PRIVATE" {
 		return nil
 	}
 
@@ -88,35 +93,38 @@ func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.Cluster, logf 
 		return fmt.Errorf("cannot list connections: %w", err)
 	}
 
-	var errs []error
+	var (
+		errs                []error
+		deletingPeerings    []int64
+		deletingConnections []int64
+	)
 	for _, p := range peerings {
 		if err := c.DeleteClusterVPCPeering(ctx, cl.ID, p.ID); err != nil {
 			errs = append(errs, fmt.Errorf("cannot delete VPC peering %d: %w", p.ID, err))
 			continue
 		}
 		logf("[INFO] sweeper: deleting VPC peering %d (%s) of cluster %d", p.ID, p.ExternalID, cl.ID)
+		deletingPeerings = append(deletingPeerings, p.ID)
 	}
-	var deleting []int64
 	for _, conn := range conns {
 		if err := c.DeleteClusterConnection(ctx, cl.ID, conn.ID); err != nil {
 			errs = append(errs, fmt.Errorf("cannot delete connection %d: %w", conn.ID, err))
 			continue
 		}
 		logf("[INFO] sweeper: deleting connection %d of cluster %d", conn.ID, cl.ID)
-		deleting = append(deleting, conn.ID)
+		deletingConnections = append(deletingConnections, conn.ID)
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
 
-	// A peering delete is a cluster request. Wait for all open requests of
-	// the cluster, so that the cluster delete does not run before them.
-	if len(peerings) > 0 {
-		if err := awaitOpenRequests(ctx, c, cl.ID); err != nil {
-			return fmt.Errorf("VPC peering delete did not complete: %w", err)
+	// The cluster delete must not run before the network deletes complete.
+	for _, id := range deletingPeerings {
+		if err := awaitVPCPeeringDeleted(ctx, c, cl.ID, id); err != nil {
+			return err
 		}
 	}
-	for _, id := range deleting {
+	for _, id := range deletingConnections {
 		if err := awaitConnectionDeleted(ctx, c, cl.ID, id); err != nil {
 			return err
 		}
@@ -124,19 +132,31 @@ func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.Cluster, logf 
 	return nil
 }
 
-func awaitOpenRequests(ctx context.Context, c *scylla.Client, clusterID int64) error {
-	for _, status := range []string{"QUEUED", "IN_PROGRESS"} {
-		reqs, err := c.ListClusterRequest(ctx, clusterID, scylla.ListClusterRequestParams{Status: status})
-		if err != nil {
-			return err
+// awaitVPCPeeringDeleted waits until the API says that the VPC peering is
+// gone or DELETED. After the delete, the API answers 041141 "VPC peering
+// connection not found". A peering delete runs as a cluster request, and the
+// delete call does not return its ID. The wait reads the peering, not the
+// open requests of the cluster: a new cluster has housekeeping requests,
+// such as CQL_SSL_CERT_CHECK, that can stay QUEUED for a long time.
+func awaitVPCPeeringDeleted(ctx context.Context, c *scylla.Client, clusterID, peeringID int64) error {
+	t := time.NewTicker(c.PollInterval)
+	defer t.Stop()
+	for {
+		p, err := c.GetClusterVPCPeering(ctx, clusterID, peeringID)
+		switch {
+		case isGone(err), scylla.IsVPCPeeringNotFoundErr(err):
+			return nil
+		case err != nil:
+			return fmt.Errorf("cannot read VPC peering %d: %w", peeringID, err)
+		case strings.EqualFold(p.Status, "DELETED"):
+			return nil
 		}
-		for _, r := range reqs {
-			if err := c.AwaitClusterRequest(ctx, r.ID); err != nil {
-				return err
-			}
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			return fmt.Errorf("VPC peering %d is still %s: %w", peeringID, p.Status, ctx.Err())
 		}
 	}
-	return nil
 }
 
 func awaitConnectionDeleted(ctx context.Context, c *scylla.Client, clusterID, connID int64) error {
