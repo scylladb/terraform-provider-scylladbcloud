@@ -1,9 +1,10 @@
 name: Acceptance tests (nightly)
 
-# The full set with the latest Terraform, each night.
+# The full set with the latest Terraform, each night. Not at minute 0:
+# GitHub can drop a scheduled run at the start of an hour.
 on:
   schedule:
-    - cron: "0 1 * * *"
+    - cron: "40 1 * * *"
 
 permissions:
   contents: read
