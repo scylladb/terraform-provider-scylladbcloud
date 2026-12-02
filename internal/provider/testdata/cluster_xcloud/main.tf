@@ -15,6 +15,21 @@ variable "availability_zone_ids" {
   default = ["use1-az2", "use1-az4", "use1-az6"]
 }
 
+variable "min_gb" {
+  type    = number
+  default = 500
+}
+
+variable "target_utilization" {
+  type    = number
+  default = 0.75
+}
+
+variable "vcpu_min" {
+  type    = number
+  default = 8
+}
+
 resource "scylladbcloud_cluster" "test" {
   name                  = var.name
   cloud                 = "AWS"
@@ -27,11 +42,11 @@ resource "scylladbcloud_cluster" "test" {
   scaling {
     instance_families = ["i4i"]
     storage_policy {
-      min_gb             = 500
-      target_utilization = 0.75
+      min_gb             = var.min_gb
+      target_utilization = var.target_utilization
     }
     vcpu_policy {
-      min = 8
+      min = var.vcpu_min
     }
   }
 
