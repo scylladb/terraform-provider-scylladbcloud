@@ -100,6 +100,24 @@ func testAccEncryptionKey(keyID string) config.Variable {
 	return config.ObjectVariable(map[string]config.Variable{"key_id": config.StringVariable(keyID)})
 }
 
+// testAccPeerVar is the peer variable of testdata/cluster/companions.tf.
+func testAccPeerVar(vpcID, accountID, cidr string) config.Variable {
+	return config.ObjectVariable(map[string]config.Variable{
+		"vpc_id":     config.StringVariable(vpcID),
+		"account_id": config.StringVariable(accountID),
+		"cidr":       config.StringVariable(cidr),
+	})
+}
+
+// testAccTGWVar is the tgw variable of testdata/cluster/companions.tf.
+func testAccTGWVar(tgwID, ramARN, cidr string) config.Variable {
+	return config.ObjectVariable(map[string]config.Variable{
+		"id":      config.StringVariable(tgwID),
+		"ram_arn": config.StringVariable(ramARN),
+		"cidr":    config.StringVariable(cidr),
+	})
+}
+
 // TestAccScyllaDBCloudCluster_basicAWS is in the smoke set, so it checks as
 // much as it can on its one cluster: an allowlist rule, the cql_auth data
 // source, and the import of the cluster and the rule. The framework checks
@@ -141,11 +159,7 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	)
 	if vpcID, accountID, cidr, ok := acctest.AWSPeerVPC(); ok {
 		acctest.RequireOutsideClusterCIDRs(t, "TEST_SCYLLADB_CLOUD_PEER_CIDR", cidr)
-		vars["peer"] = config.ObjectVariable(map[string]config.Variable{
-			"vpc_id":     config.StringVariable(vpcID),
-			"account_id": config.StringVariable(accountID),
-			"cidr":       config.StringVariable(cidr),
-		})
+		vars["peer"] = testAccPeerVar(vpcID, accountID, cidr)
 		networkChecks = append(networkChecks,
 			statecheck.ExpectKnownValue(
 				peerAddr,
@@ -169,11 +183,7 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	}
 	if tgwID, ramARN, cidr, ok := acctest.AWSTransitGateway(); ok {
 		acctest.RequireOutsideClusterCIDRs(t, "TEST_SCYLLADB_CLOUD_TGW_CIDR", cidr)
-		vars["tgw"] = config.ObjectVariable(map[string]config.Variable{
-			"id":      config.StringVariable(tgwID),
-			"ram_arn": config.StringVariable(ramARN),
-			"cidr":    config.StringVariable(cidr),
-		})
+		vars["tgw"] = testAccTGWVar(tgwID, ramARN, cidr)
 		networkChecks = append(networkChecks,
 			statecheck.ExpectKnownValue(
 				connAddr,
@@ -456,11 +466,7 @@ func TestAccScyllaDBCloudVPCPeering_awsPeerRegion(t *testing.T) {
 
 	const addr = "scylladbcloud_vpc_peering.test[0]"
 	vars := testAccAWSClusterVars(acctest.RandomName("peer-region"))
-	vars["peer"] = config.ObjectVariable(map[string]config.Variable{
-		"vpc_id":     config.StringVariable(vpcID),
-		"account_id": config.StringVariable(accountID),
-		"cidr":       config.StringVariable(cidr),
-	})
+	vars["peer"] = testAccPeerVar(vpcID, accountID, cidr)
 	vars["peer_region"] = config.StringVariable(region)
 	upper := maps.Clone(vars)
 	upper["peer_region"] = config.StringVariable(strings.ToUpper(region))
