@@ -16,16 +16,46 @@ lint: $(GOLANGCI_LINT)
 	go tool gofumpt -l -d -e .
 	$(GOLANGCI_LINT) run ./...
 	go vet ./...
+	terraform fmt -check -recursive -diff internal/provider/testdata
 
 test: run?=.*
 test: pkgs?=./...
 test:
 	go test -timeout=1m -race -run="$(value run)" $(pkgs)
 
+# The unit tests with a coverage profile in coverage.out, for Codecov.
+cover:
+	go test -timeout=2m -race -covermode=atomic -coverprofile=coverage.out ./...
+
+# gotestsum runs go test -json, so it prints each test when it ends, also when
+# go test tests many packages. The GOTESTSUM_FORMAT and GOTESTSUM_JSONFILE
+# environment variables set its output format and a file for all the events.
+GOTESTSUM := go tool gotestsum --
+
+# The full set, for releases. With -parallel=3 it takes about one hour, and a
+# timeout stops the test binary before it can destroy its clusters. TEST_RUN
+# gives the run filter to go test as data, not as shell text. The debug logs
+# are off: set TF_LOG, TF_ACC_LOG and TF_LOG_PATH_MASK in the environment to
+# get them, see CONTRIBUTING.md.
 testacc: run?=.*
 testacc: pkgs?=./...
+testacc: export TEST_RUN = $(value run)
 testacc:
-	TF_ACC=1 TF_ACC_LOG=DEBUG TF_LOG=DEBUG go test -v -timeout=30m -parallel=3 -race -run="$(value run)" $(pkgs)
+	TF_ACC=1 $(GOTESTSUM) -timeout=120m -parallel=3 -race -run="$$TEST_RUN" $(pkgs)
+
+# The smoke set for pull requests: the acceptance tests that do not call
+# acctest.SkipIfShort. It takes about 30 minutes. The timeout leaves room
+# for the destroy checks.
+testacc-short: run?=.*
+testacc-short: pkgs?=./...
+testacc-short: export TEST_RUN = $(value run)
+testacc-short:
+	TF_ACC=1 $(GOTESTSUM) -short -timeout=90m -parallel=3 -race -run="$$TEST_RUN" $(pkgs)
+
+# Deletes the clusters that acceptance runs left behind: every cluster whose
+# name starts with tf-acc-test-, in the account of SCYLLADB_CLOUD_TOKEN.
+sweep:
+	go test -v -timeout=30m ./internal/provider/ -sweep=all
 
 # Plans a release without building it: version, notes and checks.
 # Example: make release-preview BUMP=patch SUMMARY="Maintenance release."
@@ -51,4 +81,4 @@ $(GOLANGCI_LINT):
 	mv $$tmp/golangci-lint $@ && \
 	rmdir $$tmp
 
-.PHONY: build fmt generate lint test testacc release-preview
+.PHONY: build fmt generate lint test cover testacc testacc-short sweep release-preview list-testacc
