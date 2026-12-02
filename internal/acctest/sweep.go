@@ -24,20 +24,23 @@ import (
 // A failed step does not stop the sweep: the errors are returned together at
 // the end.
 func SweepClusters(ctx context.Context, c *scylla.Client, logf func(format string, args ...any)) error {
-	clusters, err := c.ListClusters(ctx)
+	clusters, unreadable, err := c.ListClusters(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to list clusters: %w", err)
 	}
+	if unreadable > 0 {
+		logf("[WARN] sweeper: the API could not read %d clusters, so a test cluster among them is not swept", unreadable)
+	}
 
 	type pending struct {
-		cluster model.Cluster
+		cluster model.ClusterSummary
 		request int64
 	}
 	var (
 		errs    []error
 		deletes []pending
 	)
-	fail := func(cl model.Cluster, err error) {
+	fail := func(cl model.ClusterSummary, err error) {
 		logf("[ERROR] sweeper: cluster %d %q: %s", cl.ID, cl.ClusterName, err)
 		errs = append(errs, fmt.Errorf("cluster %d %q: %w", cl.ID, cl.ClusterName, err))
 	}
@@ -75,7 +78,7 @@ func SweepClusters(ctx context.Context, c *scylla.Client, logf func(format strin
 // waits until they are gone. Only a private cluster has them: the API
 // rejects these calls for other clusters. The cluster list does not give the
 // broadcast type, so sweepNetwork reads it for each cluster.
-func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.Cluster, logf func(format string, args ...any)) error {
+func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.ClusterSummary, logf func(format string, args ...any)) error {
 	broadcast, err := c.GetClusterBroadcastType(ctx, cl.ID)
 	if err != nil {
 		return fmt.Errorf("cannot read the broadcast type: %w", err)

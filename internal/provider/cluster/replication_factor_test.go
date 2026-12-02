@@ -213,7 +213,7 @@ func TestSetClusterKVsSetsReplicationFactor(t *testing.T) {
 		t.Parallel()
 
 		data := ResourceCluster().TestResourceData()
-		require.NoError(t, setClusterKVs(data, cluster(2), "AWS", "", "", nil, &scylla.CloudProvider{}))
+		require.NoError(t, setClusterKVs(data, cluster(2), "AWS", nil, "", nil, &scylla.CloudProvider{}))
 		require.Equal(t, 2, data.Get("replication_factor"))
 	})
 
@@ -222,7 +222,7 @@ func TestSetClusterKVsSetsReplicationFactor(t *testing.T) {
 
 		data := ResourceCluster().TestResourceData()
 		require.NoError(t, data.Set("replication_factor", 2))
-		require.NoError(t, setClusterKVs(data, cluster(0), "AWS", "", "", nil, &scylla.CloudProvider{}))
+		require.NoError(t, setClusterKVs(data, cluster(0), "AWS", nil, "", nil, &scylla.CloudProvider{}))
 		require.Equal(t, 2, data.Get("replication_factor"))
 	})
 }
