@@ -14,6 +14,7 @@
 # Code coverage profiles and other test artifacts
 *.out
 coverage.*
+!.github/workflows/coverage.yml
 *.coverprofile
 profile.cov
 
@@ -31,6 +32,13 @@ go.work.sum
 # binary
 /dist
 /terraform-provider-scylladbcloud
+
+# Files of a manual terraform run in the acceptance test configurations
+**/.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars.json
 
 # editor config
 .vscode

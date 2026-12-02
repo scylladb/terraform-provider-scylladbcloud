@@ -2,16 +2,21 @@ name: PR checks
 
 # PRs are squash-merged: the PR title becomes the commit subject on main and
 # decides the version bump. The changelog entry becomes the release notes.
+#
+# Both checks are required, so the merge queue must get a result from them
+# too. The queue cannot change the title or the files of a PR, so in a
+# merge_group run the steps skip and the jobs pass.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  merge_group:
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +24,8 @@ jobs:
     name: pr-title
     runs-on: ubuntu-latest
     steps:
-      - uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6.1.2
+      - if: github.event_name == 'pull_request'
+        uses: amannn/action-semantic-pull-request@c5e23b7e584519ee15caa684cf60d056aa9f035f # v6.1.3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -45,7 +51,10 @@ jobs:
           AUTHOR: ${{ github.event.pull_request.user.login }}
           NO_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
         run: |
-          if [ "$NO_CHANGELOG" = "true" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+            echo "The PR check already validated the changelog entry."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$NO_CHANGELOG" = "true" ]; then
             echo "The PR has the no-changelog label."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           elif [ "$AUTHOR" = "dependabot[bot]" ]; then

@@ -1,0 +1,338 @@
+package provider
+
+import (
+	"fmt"
+	"regexp"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
+)
+
+// The tests in this file plan invalid configurations with the real Terraform
+// binary and check the error that the user sees. They run without TF_ACC and
+// create nothing. The provider uses a fake API with no routes, so a plan that
+// calls the API fails the test. With metadata = false the provider sends no
+// request when it starts.
+
+// clusterBody is a valid Standard cluster. A test case replaces or adds
+// arguments in it.
+const clusterBody = `
+  name      = "invalid"
+  region    = "us-east-1"
+  node_type = "i4i.large"
+  min_nodes = 3
+`
+
+// scalingBody is a valid X Cloud cluster.
+const scalingBody = `
+  name   = "invalid"
+  region = "us-east-1"
+`
+
+type configCase struct {
+	name string
+	// config is everything after the provider block.
+	config string
+	// providerArgs replaces the default token argument of the provider block.
+	providerArgs string
+	// err is a part of the error output, as literal text. Empty means that
+	// the plan must succeed.
+	err string
+	// xfail is the ticket that adds the missing check. The case runs with
+	// xfail.Run: it must fail until the ticket is done.
+	xfail string
+}
+
+func clusterConfig(body string) string {
+	return fmt.Sprintf("resource \"scylladbcloud_cluster\" \"test\" {%s}\n", body)
+}
+
+func runConfigCases(t *testing.T, cases []configCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+
+			providerArgs := tc.providerArgs
+			if providerArgs == "" {
+				providerArgs = `token = "test"`
+			}
+			step := resource.TestStep{
+				Config: fmt.Sprintf(`provider "scylladbcloud" {
+  endpoint = %q
+  metadata = false
+  %s
+}
+
+%s`, srv.URL, providerArgs, tc.config),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			}
+			if tc.err != "" {
+				step.ExpectError = regexp.MustCompile(regexp.QuoteMeta(tc.err))
+			}
+
+			testCase := resource.TestCase{
+				ProtoV5ProviderFactories: protoV5ProviderFactories,
+				Steps:                    []resource.TestStep{step},
+			}
+			if tc.xfail != "" {
+				xfail.Run(t, tc.xfail, func(t *xfail.T) { resource.UnitTest(t, testCase) })
+				return
+			}
+			resource.UnitTest(t, testCase)
+		})
+	}
+}
+
+func TestClusterConfigErrors(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		// The valid configurations show that an error comes from the
+		// invalid argument, not from the test setup. They also use the
+		// boundary values that each check must accept.
+		{name: "valid standard cluster", config: clusterConfig(clusterBody + `
+  replication_factor    = 1
+  backup_retention_days = 60
+  encryption_at_rest {
+    key_id = "key-deadbeef"
+  }
+`)},
+		{name: "valid x cloud cluster", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["i8g"]
+    storage_policy {
+      min_gb             = 100
+      target_utilization = 0.9
+    }
+  }
+`)},
+		{name: "valid x cloud cluster with instance types", config: clusterConfig(scalingBody + `
+  cloud                 = "AZURE"
+  backup_retention_days = 0
+  scaling {
+    instance_types = ["i8g.large"]
+  }
+  encryption_at_rest {
+    enabled = false
+  }
+`)},
+
+		{name: "min_nodes below 3", config: clusterConfig(scalingBody + `
+  node_type = "i4i.large"
+  min_nodes = 2
+`), err: `min_nodes must be at least 3, got 2`},
+		{name: "replication_factor below 1", config: clusterConfig(clusterBody + `
+  replication_factor = 0
+`), err: `replication_factor must be at least 1, got 0`},
+		{name: "min_nodes not a multiple of replication_factor", config: clusterConfig(scalingBody + `
+  node_type          = "i4i.large"
+  min_nodes          = 5
+  replication_factor = 2
+`), err: `min_nodes must be a multiple of replication_factor (2), got 5`},
+		{name: "min_nodes not a multiple of the default replication_factor", config: clusterConfig(scalingBody + `
+  node_type = "i4i.large"
+  min_nodes = 4
+`), err: `min_nodes must be a multiple of replication_factor (3), got 4`},
+		{name: "more availability zones than replication_factor", config: clusterConfig(clusterBody + `
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az1", "use1-az4"]
+`), err: `availability_zone_ids must have at most replication_factor (1) zones, got 2`},
+		{name: "backup_retention_days above 60", config: clusterConfig(clusterBody + `
+  backup_retention_days = 61
+`), err: `backup_retention_days must be between 0 and 60, got 61`},
+		{name: "backup_retention_days below 0", config: clusterConfig(clusterBody + `
+  backup_retention_days = -1
+`), err: `backup_retention_days must be between 0 and 60, got -1`},
+
+		{
+			name: "no scaling, min_nodes and node_type", config: clusterConfig(scalingBody),
+			err: `either configure the "scaling" block or set both "min_nodes" and "node_type"`,
+		},
+		{name: "no scaling and min_nodes", config: clusterConfig(scalingBody + `
+  node_type = "i4i.large"
+`), err: `"min_nodes" is required when the "scaling" block is not configured`},
+		{name: "no scaling and node_type", config: clusterConfig(scalingBody + `
+  min_nodes = 3
+`), err: `"node_type" is required when the "scaling" block is not configured`},
+
+		{name: "scaling with no selector", config: clusterConfig(scalingBody + `
+  scaling {
+    vcpu_policy {
+      min = 4
+    }
+  }
+`), err: `exactly one of "instance_families" or "instance_types" must be configured in the "scaling" block`},
+		{name: "scaling with both selectors", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["i8g"]
+    instance_types    = ["i8g.large"]
+  }
+`), err: `exactly one of "instance_families" or "instance_types" must be configured in the "scaling" block`},
+		{name: "scaling with an empty instance_families", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = []
+  }
+`), err: `Attribute scaling.0.instance_families requires 1 item minimum`},
+		{name: "scaling with an empty instance_types", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_types = []
+  }
+`), err: `Attribute scaling.0.instance_types requires 1 item minimum`},
+		{name: "scaling with min_nodes", config: clusterConfig(scalingBody + `
+  min_nodes = 3
+  scaling {
+    instance_families = ["i8g"]
+  }
+`), err: `"min_nodes": conflicts with scaling`},
+		{name: "scaling with node_type", config: clusterConfig(scalingBody + `
+  node_type = "i4i.large"
+  scaling {
+    instance_families = ["i8g"]
+  }
+`), err: `"node_type": conflicts with scaling`},
+		{name: "scaling with node_disk_size", config: clusterConfig(scalingBody + `
+  node_disk_size = 500
+  scaling {
+    instance_families = ["i8g"]
+  }
+`), err: `"node_disk_size": conflicts with scaling`},
+		{name: "target_utilization 0", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["i8g"]
+    storage_policy {
+      min_gb             = 100
+      target_utilization = 0
+    }
+  }
+`), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0`},
+		{name: "target_utilization above 0.9", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["i8g"]
+    storage_policy {
+      min_gb             = 100
+      target_utilization = 0.95
+    }
+  }
+`), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0.95`},
+
+		{name: "key_id with encryption off", config: clusterConfig(clusterBody + `
+  encryption_at_rest {
+    enabled = false
+    key_id  = "key-deadbeef"
+  }
+`), err: `"key_id" cannot be set when "enabled" is false in the "encryption_at_rest" block`},
+		{name: "key_id not a portal key ID", config: clusterConfig(clusterBody + `
+  encryption_at_rest {
+    key_id = "arn:aws:kms:us-east-1:123456789012:key/deadbeef"
+  }
+`), err: `invalid "key_id" "arn:aws:kms:us-east-1:123456789012:key/deadbeef" in the "encryption_at_rest" block`},
+		{name: "encryption on an unsupported cloud", config: clusterConfig(clusterBody + `
+  cloud = "AZURE"
+  encryption_at_rest {
+    enabled = true
+  }
+`), err: `encryption at rest is not supported for cloud "AZURE"`},
+	})
+}
+
+func TestProviderConfigErrors(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "empty token", providerArgs: `token = ""`, config: clusterConfig(clusterBody), err: `token is required`},
+		{name: "trace with a line break", providerArgs: `token = "test"
+  trace = "a\nb"`, config: clusterConfig(clusterBody), err: `invalid trace value`},
+	})
+}
+
+func TestCQLAuthConfigErrors(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "cluster_id 0", config: `data "scylladbcloud_cql_auth" "test" {
+  cluster_id = 0
+}
+`, err: `cluster_id must be greater than 0`},
+	})
+}
+
+func TestConnectionConfigErrors(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "data key not lowercase", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "AWS_US_EAST_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_TGW_ATTACHMENT"
+  data = {
+    tgwid = "tgw-1"
+    RamArn = "arn:aws:ram:us-east-1:123456789012:resource-share/1"
+  }
+}
+`, err: `data keys must be lowercase: RamArn`},
+	})
+}
+
+// The provider accepts these invalid values at plan, and only the API
+// rejects them at apply. Each case states the error that the plan must give:
+// the error output names the invalid value or argument.
+func TestMissingConfigChecks(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "unknown user_api_interface", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  user_api_interface = "MONGODB"
+`), err: `MONGODB`},
+		{name: "unknown alternator_write_isolation", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = "sometimes"
+`), err: `sometimes`},
+		{name: "cluster cidr_block not a CIDR", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  cidr_block = "10.0.1.0"
+`), err: `10.0.1.0`},
+		{name: "byoa_id on GCP", xfail: "CLOUD-5786", config: clusterConfig(`
+  name      = "invalid"
+  cloud     = "GCP"
+  region    = "us-central1"
+  node_type = "n2-highmem-2"
+  min_nodes = 3
+  byoa_id   = 1
+`), err: `byoa_id`},
+		{name: "allowlist cidr_block not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_allowlist_rule" "test" {
+  cluster_id = 1
+  cidr_block = "10.0.1.0"
+}
+`, err: `10.0.1.0`},
+		{name: "vpc peering peer_cidr_blocks not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_vpc_peering" "test" {
+  cluster_id       = 1
+  datacenter       = "AWS_US_EAST_1"
+  peer_vpc_id      = "vpc-1"
+  peer_cidr_blocks = ["10.1.0.0"]
+  peer_region      = "us-east-1"
+  peer_account_id  = "123456789012"
+}
+`, err: `10.1.0.0`},
+		{name: "unknown connection type", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "AWS_US_EAST_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_CARRIER_PIGEON"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `AWS_CARRIER_PIGEON`},
+		{name: "unknown connection datacenter", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "MARS_NORTH_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_TGW_ATTACHMENT"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `MARS_NORTH_1`},
+	})
+}

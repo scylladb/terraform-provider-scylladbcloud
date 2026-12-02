@@ -204,10 +204,12 @@ type ClusterCertificate struct {
 }
 
 // ClusterSummary is a cluster in the account cluster list. It holds only what
-// the provider reads from the list, so a change in another field of the list
-// cannot break it.
+// the provider and the test sweeper read from the list, so a change in another
+// field of the list cannot break them.
 type ClusterSummary struct {
-	ID int64 `json:"id"`
+	ID          int64  `json:"id"`
+	ClusterName string `json:"clusterName"`
+	Status      string `json:"status"`
 
 	// DCCount is the number of ACTIVE datacenters. The API omits it when
 	// there is none.

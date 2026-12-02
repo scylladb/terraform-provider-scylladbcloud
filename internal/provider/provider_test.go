@@ -3,36 +3,32 @@ package provider
 import (
 	"context"
 	"fmt"
-	"os"
+	"maps"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	sdkterraform "github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
-	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
-	"github.com/pkg/errors"
+	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/acctest"
 	providercluster "github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cluster"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
-	v2scylla "github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/v2"
 )
-
-var provider *schema.Provider = New(context.Background())
 
 var protoV5ProviderFactories map[string]func() (tfprotov5.ProviderServer, error) = protoV5ProviderFactoriesInit(context.Background())
 
@@ -48,35 +44,113 @@ func protoV5ProviderFactoriesInit(ctx context.Context) map[string]func() (tfprot
 	}
 }
 
+// The configurations of the acceptance tests are in testdata. testAccClusterDir
+// is the cluster that most tests use. Its variables come from
+// testAccAWSClusterVars or testAccGCPClusterVars.
+var (
+	testAccClusterDir            = config.StaticDirectory("testdata/cluster")
+	testAccClusterXCloudDir      = config.StaticDirectory("testdata/cluster_xcloud")
+	testAccClusterProvider112Dir = config.StaticDirectory("testdata/cluster_provider_1_12")
+	testAccClusterProvider113Dir = config.StaticDirectory("testdata/cluster_provider_1_13")
+	testAccClusterProvider19Dir  = config.StaticDirectory("testdata/cluster_provider_1_9")
+)
+
+// testAccAWSClusterVars returns the variables of testAccClusterDir for the
+// usual AWS cluster: 3 i3.large nodes, no backups and no encryption at rest.
+// A test changes a copy to set other values.
+func testAccAWSClusterVars(name string) config.Variables {
+	return config.Variables{
+		"name":                  config.StringVariable(name),
+		"cloud":                 config.StringVariable("AWS"),
+		"region":                config.StringVariable("us-east-1"),
+		"node_type":             config.StringVariable("i3.large"),
+		"min_nodes":             config.IntegerVariable(3),
+		"backup_retention_days": config.IntegerVariable(0),
+		"encryption_at_rest":    testAccEncryptionEnabled(false),
+	}
+}
+
+// testAccGCPClusterVars is testAccAWSClusterVars for GCP.
+func testAccGCPClusterVars(name string) config.Variables {
+	v := testAccAWSClusterVars(name)
+	v["cloud"] = config.StringVariable("GCP")
+	v["region"] = config.StringVariable("us-central1")
+	v["node_type"] = config.StringVariable("n2d-highmem-2")
+	return v
+}
+
+// testAccEncryptionEnabled is an encryption_at_rest block with only enabled.
+func testAccEncryptionEnabled(enabled bool) config.Variable {
+	return config.ObjectVariable(map[string]config.Variable{"enabled": config.BoolVariable(enabled)})
+}
+
+// testAccEncryptionKey is an encryption_at_rest block with only key_id, so
+// that the test also covers the default of enabled.
+func testAccEncryptionKey(keyID string) config.Variable {
+	return config.ObjectVariable(map[string]config.Variable{"key_id": config.StringVariable(keyID)})
+}
+
+// TestAccScyllaDBCloudCluster_basicAWS is in the smoke set, so it checks as
+// much as it can on its one cluster: an allowlist rule, the cql_auth data
+// source, and the import of the cluster and the rule. The framework checks
+// that the plan after the apply is empty. With the variables of
+// acctest.AWSPeerVPC set, it also creates and imports a VPC peering.
 func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-aws")
+	resourceName := acctest.RandomName("basic-aws")
+	vars := testAccAWSClusterVars(resourceName)
+	vars["scylla_version"] = config.StringVariable("2026.1.1")
+	vars["availability_zone_ids"] = config.SetVariable(
+		config.StringVariable("use1-az2"),
+		config.StringVariable("use1-az4"),
+		config.StringVariable("use1-az6"),
+	)
+	vars["allowlist_cidr"] = config.StringVariable("192.0.2.0/24")
+	vars["read_cql_auth"] = config.BoolVariable(true)
+
+	var (
+		peerChecks []statecheck.StateCheck
+		peerSteps  []resource.TestStep
+	)
+	if vpcID, accountID, cidr, ok := acctest.AWSPeerVPC(); ok {
+		vars["peer"] = config.ObjectVariable(map[string]config.Variable{
+			"vpc_id":     config.StringVariable(vpcID),
+			"account_id": config.StringVariable(accountID),
+			"cidr":       config.StringVariable(cidr),
+		})
+		peerChecks = []statecheck.StateCheck{
+			statecheck.ExpectKnownValue(
+				"scylladbcloud_vpc_peering.test[0]",
+				tfjsonpath.New("peer_vpc_id"),
+				knownvalue.StringExact(vpcID),
+			),
+			statecheck.ExpectKnownValue(
+				"scylladbcloud_vpc_peering.test[0]",
+				tfjsonpath.New("connection_id"),
+				knownvalue.StringRegexp(regexp.MustCompile(`^pcx-`)),
+			),
+			statecheck.CompareValuePairs(
+				"scylladbcloud_vpc_peering.test[0]", tfjsonpath.New("cluster_id"),
+				"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
+				compare.ValuesSame(),
+			),
+		}
+		peerSteps = []resource.TestStep{
+			testAccImportStep(testAccClusterDir, vars, "scylladbcloud_vpc_peering.test[0]"),
+		}
+	}
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
+		TerraformVersionChecks:   testAccImportBlockVersion,
+		Steps: slices.Concat([]resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 3
-  scylla_version        = "2026.1.1"
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  availability_zone_ids = ["use1-az2", "use1-az4", "use1-az6"]
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
-				ConfigStateChecks: []statecheck.StateCheck{
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
+				ConfigStateChecks: append([]statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("min_nodes"),
@@ -106,9 +180,55 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						tfjsonpath.New("ca_certificate"),
 						knownvalue.StringRegexp(regexp.MustCompile(`^-----BEGIN CERTIFICATE-----`)),
 					),
-				},
+					// The configuration turns encryption at rest off.
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
+						knownvalue.Bool(false),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
+						knownvalue.StringExact(""),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("key_id"),
+						knownvalue.StringExact(""),
+					),
+					statecheck.CompareValuePairs(
+						"scylladbcloud_allowlist_rule.test[0]", tfjsonpath.New("cluster_id"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
+						compare.ValuesSame(),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_allowlist_rule.test[0]",
+						tfjsonpath.New("cidr_block"),
+						knownvalue.StringExact("192.0.2.0/24"),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_allowlist_rule.test[0]",
+						tfjsonpath.New("rule_id"),
+						knownvalue.NotNull(),
+					),
+					statecheck.ExpectKnownValue(
+						"data.scylladbcloud_cql_auth.test[0]",
+						tfjsonpath.New("username"),
+						knownvalue.StringRegexp(regexp.MustCompile(`.`)),
+					),
+					statecheck.ExpectKnownValue(
+						"data.scylladbcloud_cql_auth.test[0]",
+						tfjsonpath.New("password"),
+						knownvalue.StringRegexp(regexp.MustCompile(`.`)),
+					),
+					statecheck.ExpectKnownValue(
+						"data.scylladbcloud_cql_auth.test[0]",
+						tfjsonpath.New("seeds"),
+						knownvalue.StringRegexp(regexp.MustCompile(`.`)),
+					),
+				}, peerChecks...),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 					func(s *terraform.State) error {
 						if cluster.ScyllaVersion == nil {
 							return fmt.Errorf("cluster ScyllaVersion is nil")
@@ -122,45 +242,148 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 				),
 			},
 		},
+			testAccClusterImportSteps(testAccClusterDir, vars),
+			[]resource.TestStep{
+				testAccImportStep(testAccClusterDir, vars, "scylladbcloud_allowlist_rule.test[0]"),
+			},
+			peerSteps,
+		),
 	})
 }
 
+// testAccImportBlockVersion skips a test that has an import {} block step
+// on Terraform before 1.5, which does not support the block. It skips the
+// whole test, so these tests need Terraform 1.5 or later.
+var testAccImportBlockVersion = []tfversion.TerraformVersionCheck{
+	tfversion.SkipBelow(tfversion.Version1_5_0),
+}
+
+// testAccClusterImportSteps imports scylladbcloud_cluster.test with the
+// terraform import command and with an import {} block. The import may
+// differ from the state only in backup_retention_days, which the API does
+// not return, and alternator_write_isolation, which Read sets only for
+// Alternator clusters. The test case must use testAccImportBlockVersion.
+func testAccClusterImportSteps(dir config.TestStepConfigFunc, vars config.Variables) []resource.TestStep {
+	const addr = "scylladbcloud_cluster.test"
+	return []resource.TestStep{
+		testAccImportStep(dir, vars, addr, "backup_retention_days", "alternator_write_isolation"),
+		{
+			ConfigDirectory:    dir,
+			ConfigVariables:    vars,
+			ResourceName:       addr,
+			ImportState:        true,
+			ImportStateKind:    resource.ImportBlockWithID,
+			ExpectNonEmptyPlan: true,
+			ImportPlanChecks: resource.ImportPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					testAccExpectOnlyChanged(addr, "backup_retention_days"),
+				},
+			},
+		},
+	}
+}
+
+// testAccImportStep imports the resource at addr with the terraform import
+// command. The imported state must be the same as the state of the test,
+// except for the attributes in ignore.
+func testAccImportStep(dir config.TestStepConfigFunc, vars config.Variables, addr string, ignore ...string) resource.TestStep {
+	return resource.TestStep{
+		ConfigDirectory: dir,
+		ConfigVariables: vars,
+		ResourceName:    addr,
+		// The state has a resource with a count index at "name.0", not at
+		// "name[0]", so the ID must come from there.
+		ImportStateIdFunc:       testAccResourceID(strings.NewReplacer("[", ".", "]", "").Replace(addr)),
+		ImportState:             true,
+		ImportStateVerify:       true,
+		ImportStateVerifyIgnore: ignore,
+	}
+}
+
+// testAccExpectOnlyChanged is a plan check. It fails if the plan for the
+// resource at addr changes an attribute that is not in attrs.
+func testAccExpectOnlyChanged(addr string, attrs ...string) plancheck.PlanCheck {
+	return expectOnlyChanged{addr: addr, attrs: attrs}
+}
+
+type expectOnlyChanged struct {
+	addr  string
+	attrs []string
+}
+
+func (e expectOnlyChanged) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	for _, rc := range req.Plan.ResourceChanges {
+		if rc.Address != e.addr || rc.Change == nil {
+			continue
+		}
+		before, _ := rc.Change.Before.(map[string]any)
+		after, _ := rc.Change.After.(map[string]any)
+		var changed []string
+		for _, values := range []map[string]any{before, after} {
+			for k := range values {
+				if slices.Contains(e.attrs, k) || slices.Contains(changed, k) {
+					continue
+				}
+				if !reflect.DeepEqual(before[k], after[k]) {
+					changed = append(changed, k)
+				}
+			}
+		}
+		if len(changed) > 0 {
+			slices.Sort(changed)
+			resp.Error = fmt.Errorf("%s: the plan changes %v", e.addr, changed)
+		}
+		return
+	}
+	resp.Error = fmt.Errorf("%s is not in the plan", e.addr)
+}
+
+// testAccResourceID returns the ID of the resource at key in the state.
+func testAccResourceID(key string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		rs, ok := s.RootModule().Resources[key]
+		if !ok || rs.Primary == nil {
+			return "", fmt.Errorf("resource %q not found in state", key)
+		}
+		return rs.Primary.ID, nil
+	}
+}
+
+// TestAccScyllaDBCloudCluster_xcloudAWS also updates the scaling policies in
+// place. No new value needs more capacity. The cluster also does not scale
+// in: vcpu_policy.min is for the whole cluster, and the smallest 3-node i4i
+// cluster with at least 7 vCPUs (3 i4i.xlarge, 12 vCPUs) is also the
+// smallest with at least 8.
 func TestAccScyllaDBCloudCluster_xcloudAWS(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("xcloud-aws")
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("xcloud-aws")
+	vars := config.Variables{"name": config.StringVariable(resourceName)}
+	updated := config.Variables{
+		"name":               config.StringVariable(resourceName),
+		"min_gb":             config.IntegerVariable(400),
+		"target_utilization": config.FloatVariable(0.8),
+		"vcpu_min":           config.IntegerVariable(7),
+	}
+	policyPath := tfjsonpath.New("scaling").AtSliceIndex(0)
 
 	var cluster model.Cluster
 
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  availability_zone_ids = ["use1-az2", "use1-az4", "use1-az6"]
-  scaling {
-    instance_families = ["i4i"]
-    storage_policy {
-      min_gb             = 500
-      target_utilization = 0.75
-    }
-    vcpu_policy {
-      min = 8
-    }
-  }
+	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
 
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories,
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
+		TerraformVersionChecks:   testAccImportBlockVersion,
+		Steps: slices.Concat([]resource.TestStep{
+			{
+				ConfigDirectory: testAccClusterXCloudDir,
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
+					clusterIDCompare.AddStateValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("cluster_id"),
+					),
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("scaling"),
@@ -190,40 +413,84 @@ func TestAccScyllaDBCloudCluster_xcloudAWS(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
+			// Read takes another path for a cluster with a scaling block.
 		},
+			testAccClusterImportSteps(testAccClusterXCloudDir, vars),
+			[]resource.TestStep{
+				{
+					ConfigDirectory: testAccClusterXCloudDir,
+					ConfigVariables: updated,
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+							testAccExpectOnlyChanged("scylladbcloud_cluster.test", "scaling"),
+						},
+					},
+					ConfigStateChecks: []statecheck.StateCheck{
+						clusterIDCompare.AddStateValue(
+							"scylladbcloud_cluster.test",
+							tfjsonpath.New("cluster_id"),
+						),
+						statecheck.ExpectKnownValue(
+							"scylladbcloud_cluster.test",
+							policyPath.AtMapKey("storage_policy").AtSliceIndex(0).AtMapKey("min_gb"),
+							knownvalue.Int64Exact(400),
+						),
+						statecheck.ExpectKnownValue(
+							"scylladbcloud_cluster.test",
+							policyPath.AtMapKey("storage_policy").AtSliceIndex(0).AtMapKey("target_utilization"),
+							knownvalue.Float64Exact(0.8),
+						),
+						statecheck.ExpectKnownValue(
+							"scylladbcloud_cluster.test",
+							policyPath.AtMapKey("vcpu_policy").AtSliceIndex(0).AtMapKey("min"),
+							knownvalue.Int64Exact(7),
+						),
+					},
+					Check: resource.ComposeTestCheckFunc(
+						acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
+						func(*terraform.State) error {
+							if n := len(cluster.Datacenters); n != 1 {
+								return fmt.Errorf("expected 1 datacenter, got %d", n)
+							}
+							s := cluster.Datacenters[0].Scaling
+							if s == nil || s.Policies == nil || s.Policies.Storage == nil || s.Policies.VCPU == nil {
+								return fmt.Errorf("the cluster has no storage or vCPU policy: %+v", s)
+							}
+							wantStorage := model.ScalingStoragePolicy{Min: 400, TargetUtilization: 0.8}
+							wantVCPU := model.ScalingVCPUPolicy{Min: 7}
+							if *s.Policies.Storage != wantStorage || *s.Policies.VCPU != wantVCPU {
+								return fmt.Errorf("expected the policies %+v, %+v in the API, got %+v, %+v",
+									wantStorage, wantVCPU, *s.Policies.Storage, *s.Policies.VCPU)
+							}
+							return nil
+						},
+					),
+				},
+			},
+		),
 	})
 }
 
 func TestAccScyllaDBCloudCluster_basicAWSSingleAZ(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-aws-single-az")
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("basic-aws-single-az")
+	vars := testAccAWSClusterVars(resourceName)
+	vars["availability_zone_ids"] = config.SetVariable(config.StringVariable("use1-az2"))
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  availability_zone_ids = ["use1-az2"]
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -244,41 +511,61 @@ func TestAccScyllaDBCloudCluster_basicAWSSingleAZ(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 		},
 	})
 }
 
-func TestAccScyllaDBCloudCluster_basicAWSScaleOut(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-aws-scale-out")
+// TestAccScyllaDBCloudCluster_updateAWS updates each in-place field of a
+// Standard cluster in its own step: min_nodes, then backup_retention_days.
+// The API does not return backup_retention_days. The provider sends it only
+// when it deletes the cluster, so the test checks it only in the state.
+func TestAccScyllaDBCloudCluster_updateAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("update-aws")
+	scaledOut := testAccAWSClusterVars(resourceName)
+	scaledOut["min_nodes"] = config.IntegerVariable(6)
 
 	var cluster model.Cluster
 
 	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
 
+	retentionStep := func(days int) resource.TestStep {
+		vars := maps.Clone(scaledOut)
+		vars["backup_retention_days"] = config.IntegerVariable(days)
+		return resource.TestStep{
+			ConfigDirectory: testAccClusterDir,
+			ConfigVariables: vars,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+					testAccExpectOnlyChanged("scylladbcloud_cluster.test", "backup_retention_days"),
+				},
+			},
+			ConfigStateChecks: []statecheck.StateCheck{
+				clusterIDCompare.AddStateValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("cluster_id"),
+				),
+				statecheck.ExpectKnownValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("backup_retention_days"),
+					knownvalue.Int32Exact(int32(days)),
+				),
+			},
+		}
+	}
+
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: testAccAWSClusterVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -296,28 +583,16 @@ func TestAccScyllaDBCloudCluster_basicAWSScaleOut(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 6
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: scaledOut,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectNonEmptyPlan(),
 						plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+						testAccExpectOnlyChanged("scylladbcloud_cluster.test", "min_nodes"),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
@@ -336,37 +611,38 @@ func TestAccScyllaDBCloudCluster_basicAWSScaleOut(t *testing.T) {
 						knownvalue.Int32Exact(6),
 					),
 				},
+				Check: resource.ComposeTestCheckFunc(
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
+					func(*terraform.State) error {
+						if n := len(model.NodesByStatus(cluster.Nodes, "ACTIVE")); n != 6 {
+							return fmt.Errorf("expected 6 active nodes in the API, got %d", n)
+						}
+						return nil
+					},
+				),
 			},
+			retentionStep(2),
+			// Back to 0, so that the destroy does not keep backups.
+			retentionStep(0),
 		},
 	})
 }
 
 func TestAccScyllaDBCloudCluster_scaleOutFromOutside(t *testing.T) {
+	acctest.SkipIfShort(t)
 	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-aws-scale-out-outside")
+	resourceName := acctest.RandomName("basic-aws-scale-out-outside")
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: testAccAWSClusterVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -380,12 +656,12 @@ func TestAccScyllaDBCloudCluster_scaleOutFromOutside(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 			{
 				PreConfig: func() {
-					client := getClientFromProvider(provider)
+					client := acctest.Client(t)
 
 					err := providercluster.WaitForNoInProgressRequests(ctx, client, cluster.ID)
 					require.NoError(t, err)
@@ -407,32 +683,25 @@ func TestAccScyllaDBCloudCluster_scaleOutFromOutside(t *testing.T) {
 	})
 }
 
+// TestAccScyllaDBCloudCluster_basicGCP leaves encryption_at_rest out, so it
+// also checks the default of a GCP cluster. The enable_ear_gcp feature flag
+// must be on in the target environment.
 func TestAccScyllaDBCloudCluster_basicGCP(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-gcp")
+	resourceName := acctest.RandomName("basic-gcp")
+	vars := testAccGCPClusterVars(resourceName)
+	delete(vars, "encryption_at_rest")
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
+		TerraformVersionChecks:   testAccImportBlockVersion,
+		Steps: append([]resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "GCP"
-  region                = "us-central1"
-  node_type             = "n2d-highmem-2"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -444,47 +713,51 @@ func TestAccScyllaDBCloudCluster_basicGCP(t *testing.T) {
 						tfjsonpath.New("node_count"),
 						knownvalue.Int32Exact(3),
 					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
+						knownvalue.Bool(true),
+					),
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
+						knownvalue.StringExact("scylla-gcp"),
+					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
-		},
+			// Read takes another path for a GCP cluster.
+		}, testAccClusterImportSteps(testAccClusterDir, vars)...),
 	})
 }
 
 func TestAccScyllaDBCloudCluster_basicGCPBYOA(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-gcp-byoa")
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("basic-gcp-byoa")
 
-	byoaID := envGCPBYOAID()
+	byoaID := acctest.GCPBYOAID()
 	if byoaID == "" {
 		t.Skip("TEST_SCYLLADB_CLOUD_GCP_BYOA_ID must be set for this test")
 	}
+	id, err := strconv.Atoi(byoaID)
+	if err != nil {
+		t.Fatalf("TEST_SCYLLADB_CLOUD_GCP_BYOA_ID must be a number: %v", err)
+	}
+	vars := testAccGCPClusterVars(resourceName)
+	vars["byoa_id"] = config.IntegerVariable(id)
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "GCP"
-  region                = "us-central1"
-  node_type             = "n2d-highmem-2"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-  byoa_id              = %[2]s
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName, byoaID),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -498,112 +771,30 @@ func TestAccScyllaDBCloudCluster_basicGCPBYOA(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 		},
 	})
-}
-
-func TestAccScyllaDBCloudCluster_backupRetentionDefault(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("backup-retention-default")
-
-	var cluster model.Cluster
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name       = %[1]q
-  cloud      = "AWS"
-  region     = "us-east-1"
-  node_type  = "i3.large"
-  min_nodes  = 3
-  cidr_block = "10.0.1.0/24"
-  enable_dns = true
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
-				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("backup_retention_days"),
-						knownvalue.Int32Exact(1),
-					),
-				},
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
-				),
-			},
-		},
-	})
-}
-
-// testAccEncryptionAtRestConfig renders a minimal cluster whose
-// encryption_at_rest block holds the single attribute assignment.
-func testAccEncryptionAtRestConfig(name, cloud, region, nodeType, attribute string) string {
-	return fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = %[2]q
-  region                = %[3]q
-  node_type             = %[4]q
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    %[5]s
-  }
-}`, name, cloud, region, nodeType, attribute)
-}
-
-// testAccEncryptionAtRestEnabledConfig renders a cluster that enabled or disables encryption at rest.
-func testAccEncryptionAtRestEnabledConfig(name, cloud, region, nodeType string, enabled bool) string {
-	return testAccEncryptionAtRestConfig(name, cloud, region, nodeType,
-		fmt.Sprintf("enabled = %t", enabled))
-}
-
-// testAccEncryptionAtRestKeyConfig renders a cluster encrypted with the given
-// customer-managed key. It leaves "enabled" out on purpose, so that the test
-// also covers its default.
-func testAccEncryptionAtRestKeyConfig(name, cloud, region, nodeType, keyID string) string {
-	return testAccEncryptionAtRestConfig(name, cloud, region, nodeType,
-		fmt.Sprintf("key_id = %q", keyID))
-}
-
-func testAccEncryptionAtRestDefaultConfig(name, cloud, region, nodeType string) string {
-	return fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = %[2]q
-  region                = %[3]q
-  node_type             = %[4]q
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-}`, name, cloud, region, nodeType)
 }
 
 func TestAccScyllaDBCloudCluster_encryptionAtRestEnabled(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-enabled")
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("ear-enabled")
+	enabled := testAccAWSClusterVars(resourceName)
+	enabled["encryption_at_rest"] = testAccEncryptionEnabled(true)
+	disabled := testAccAWSClusterVars(resourceName)
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccEncryptionAtRestEnabledConfig(resourceName, "AWS", "us-east-1", "i3.large", true),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: enabled,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -623,14 +814,15 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestEnabled(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 			{
 				// Encryption at rest is create-time only, so any change must
 				// plan a replacement rather than an in-place update. PlanOnly
 				// keeps this assertion from costing a second real cluster.
-				Config:             testAccEncryptionAtRestEnabledConfig(resourceName, "AWS", "us-east-1", "i3.large", false),
+				ConfigDirectory:    testAccClusterDir,
+				ConfigVariables:    disabled,
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -646,94 +838,29 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestEnabled(t *testing.T) {
 	})
 }
 
-func TestAccScyllaDBCloudCluster_encryptionAtRestDisabled(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-disabled")
-
-	var cluster model.Cluster
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: testAccEncryptionAtRestEnabledConfig(resourceName, "AWS", "us-east-1", "i3.large", false),
-				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
-						knownvalue.Bool(false),
-					),
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
-						knownvalue.StringExact(""),
-					),
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("key_id"),
-						knownvalue.StringExact(""),
-					),
-				},
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
-				),
-			},
-		},
-	})
-}
-
-// TestAccScyllaDBCloudCluster_encryptionAtRestGCP requires the enable_ear_gcp
-// feature flag to be on in the target environment.
-func TestAccScyllaDBCloudCluster_encryptionAtRestGCP(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-gcp")
-
-	var cluster model.Cluster
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: testAccEncryptionAtRestEnabledConfig(resourceName, "GCP", "us-central1", "n2d-highmem-2", true),
-				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
-						knownvalue.StringExact("scylla-gcp"),
-					),
-				},
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
-				),
-			},
-		},
-	})
-}
-
 // TestAccScyllaDBCloudCluster_encryptionAtRestCMK needs a customer-managed key
 // created up front in the ScyllaDB Cloud portal; there is no public keys API.
 func TestAccScyllaDBCloudCluster_encryptionAtRestCMK(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-cmk")
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("ear-cmk")
 
-	keyID := envEARKeyID()
+	keyID := acctest.EARKeyID()
 	if keyID == "" {
 		t.Skip("TEST_SCYLLADB_CLOUD_EAR_KEY_ID must be set for this test")
 	}
+	vars := testAccAWSClusterVars(resourceName)
+	vars["encryption_at_rest"] = testAccEncryptionKey(keyID)
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccEncryptionAtRestKeyConfig(resourceName, "AWS", "us-east-1", "i3.large", keyID),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -752,27 +879,39 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestCMK(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 		},
 	})
 }
 
-func TestAccScyllaDBCloudCluster_encryptionAtRestDefault(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-default")
+// TestAccScyllaDBCloudCluster_defaultsAWS checks the defaults of an AWS
+// cluster on one cluster: the configuration sets neither
+// backup_retention_days nor encryption_at_rest.
+func TestAccScyllaDBCloudCluster_defaultsAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("defaults-aws")
+	vars := testAccAWSClusterVars(resourceName)
+	delete(vars, "backup_retention_days")
+	delete(vars, "encryption_at_rest")
 
 	var cluster model.Cluster
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccEncryptionAtRestDefaultConfig(resourceName, "AWS", "us-east-1", "i3.large"),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("backup_retention_days"),
+						knownvalue.Int32Exact(1),
+					),
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
@@ -790,47 +929,15 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestDefault(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 			{
 				// The block is Computed, so leaving it out of the configuration
 				// must keep planning a no-op rather than a replacement.
-				Config:   testAccEncryptionAtRestDefaultConfig(resourceName, "AWS", "us-east-1", "i3.large"),
-				PlanOnly: true,
-			},
-		},
-	})
-}
-
-func TestAccScyllaDBCloudCluster_encryptionAtRestDefaultGCP(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-default-gcp")
-
-	var cluster model.Cluster
-
-	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV5ProviderFactories: protoV5ProviderFactories,
-		CheckDestroy:             testAccCheckScyllaDBCloudClusterDestroy(ctx),
-		Steps: []resource.TestStep{
-			{
-				Config: testAccEncryptionAtRestDefaultConfig(resourceName, "GCP", "us-central1", "n2d-highmem-2"),
-				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("enabled"),
-						knownvalue.Bool(true),
-					),
-					statecheck.ExpectKnownValue(
-						"scylladbcloud_cluster.test",
-						tfjsonpath.New("encryption_at_rest").AtSliceIndex(0).AtMapKey("provider"),
-						knownvalue.StringExact("scylla-gcp"),
-					),
-				},
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
-				),
+				ConfigDirectory: testAccClusterDir,
+				ConfigVariables: vars,
+				PlanOnly:        true,
 			},
 		},
 	})
@@ -849,28 +956,25 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestDefaultGCP(t *testing.T) {
 // ~/.terraformrc before running this. An override wins over the version pin
 // below and would silently test the local build against itself.
 func TestAccScyllaDBCloudCluster_encryptionAtRestNoDiffOnUpgrade(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("ear-no-diff-on-upgrade")
+	acctest.SkipIfShort(t)
+	resourceName := acctest.RandomName("ear-no-diff-on-upgrade")
 
 	var cluster model.Cluster
 
 	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
 
-	config := testAccEncryptionAtRestDefaultConfig(resourceName, "AWS", "us-east-1", "i3.large")
+	// The same cluster as testAccClusterProvider112Dir, for the local build.
+	vars := testAccAWSClusterVars(resourceName)
+	delete(vars, "encryption_at_rest")
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:     func() { testAccPreCheck(t) },
-		CheckDestroy: testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		PreCheck:     func() { acctest.PreCheck(t) },
+		CheckDestroy: acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				ExternalProviders: map[string]resource.ExternalProvider{
-					"scylladbcloud": {
-						// The last version released without encryption at rest.
-						VersionConstraint: "1.12",
-						Source:            "scylladb/scylladbcloud",
-					},
-				},
-				Config: config,
+				// The configuration pins provider 1.12.
+				ConfigDirectory: testAccClusterProvider112Dir,
+				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -878,12 +982,13 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestNoDiffOnUpgrade(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 			{
 				ProtoV5ProviderFactories: protoV5ProviderFactories,
-				Config:                   config,
+				ConfigDirectory:          testAccClusterDir,
+				ConfigVariables:          vars,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectEmptyPlan(),
@@ -908,40 +1013,21 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestNoDiffOnUpgrade(t *testing.T) {
 }
 
 func TestAccScyllaDBCloudCluster_migrationV1ToV2(t *testing.T) {
-	ctx := t.Context()
-	resourceName := acctest.RandomWithPrefix("basic-aws-migration-v1-to-v2")
+	resourceName := acctest.RandomName("basic-aws-migration-v1-to-v2")
 
 	var cluster model.Cluster
 
 	nodeCountCompare := statecheck.CompareValue(compare.ValuesSame())
 
 	resource.ParallelTest(t, resource.TestCase{
-		PreCheck:     func() { testAccPreCheck(t) },
-		CheckDestroy: testAccCheckScyllaDBCloudClusterDestroy(ctx),
+		PreCheck:     func() { acctest.PreCheck(t) },
+		CheckDestroy: acctest.CheckClusterDestroyed(t),
 		Steps: []resource.TestStep{
 			{
-				ExternalProviders: map[string]resource.ExternalProvider{
-					"scylladbcloud": {
-						// 1.9 is the last version that uses the v1 schema
-						// that is node_count instead of min_nodes.
-						//
-						// Note: Be careful about overwritting the provider with
-						// a local build in .terraformrc. If you do that,
-						// it will overwrite the selected version in this
-						// test case.
-						VersionConstraint: "1.9",
-						Source:            "scylladb/scylladbcloud",
-					},
-				},
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name       = %[1]q
-  cloud      = "AWS"
-  region     = "us-east-1"
-  node_type  = "i3.large"
-  node_count = 3
-  cidr_block = "10.0.1.0/24"
-  enable_dns = true
-}`, resourceName),
+				// The configuration pins provider 1.9, the last release with
+				// the v1 schema.
+				ConfigDirectory: testAccClusterProvider19Dir,
+				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
 				ConfigStateChecks: []statecheck.StateCheck{
 					nodeCountCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -954,25 +1040,13 @@ func TestAccScyllaDBCloudCluster_migrationV1ToV2(t *testing.T) {
 					),
 				},
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckScyllaDBCloudClusterExists(ctx, "scylladbcloud_cluster.test", &cluster),
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 				),
 			},
 			{
 				ProtoV5ProviderFactories: protoV5ProviderFactories,
-				Config: fmt.Sprintf(`resource "scylladbcloud_cluster" "test" {
-  name                  = %[1]q
-  cloud                 = "AWS"
-  region                = "us-east-1"
-  node_type             = "i3.large"
-  min_nodes             = 3
-  cidr_block            = "10.0.1.0/24"
-  enable_dns            = true
-  backup_retention_days = 0
-
-  encryption_at_rest {
-    enabled = false
-  }
-}`, resourceName),
+				ConfigDirectory:          testAccClusterDir,
+				ConfigVariables:          testAccAWSClusterVars(resourceName),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectEmptyPlan(),
@@ -994,21 +1068,6 @@ func TestAccScyllaDBCloudCluster_migrationV1ToV2(t *testing.T) {
 	})
 }
 
-func TestTraceOrNew(t *testing.T) {
-	t.Run("configured trace is preserved", func(t *testing.T) {
-		trace, err := traceOrNew("explicit")
-		require.NoError(t, err)
-		require.Equal(t, "explicit", trace)
-	})
-
-	t.Run("missing trace is generated", func(t *testing.T) {
-		trace, err := traceOrNew("")
-		require.NoError(t, err)
-		require.True(t, strings.HasPrefix(trace, v2scylla.TracePrefix),
-			"trace %q missing prefix %q", trace, v2scylla.TracePrefix)
-	})
-}
-
 func TestProviderTraceEnvDefault(t *testing.T) {
 	t.Setenv("SCYLLADB_CLOUD_TRACE", "from-env")
 
@@ -1027,102 +1086,4 @@ func TestProviderTraceValidation(t *testing.T) {
 	require.Len(t, diags, 1)
 	require.Equal(t, diag.Error, diags[0].Severity)
 	require.Equal(t, "invalid trace value", diags[0].Summary)
-}
-
-var configureProviderOnce sync.Once
-
-func testAccPreCheck(t *testing.T) {
-	// Validate that required environment variables are set.
-	if v := envToken(); v == "" {
-		t.Fatal("SCYLLADB_CLOUD_TOKEN must be set for acceptance tests")
-	}
-	if v := envEndpoint(); v == "" {
-		t.Fatal("SCYLLADB_CLOUD_ENDPOINT must be set for acceptance tests")
-	}
-
-	configureProviderOnce.Do(func() {
-		diags := provider.Configure(context.Background(), sdkterraform.NewResourceConfigRaw(nil))
-
-		for _, d := range diags {
-			if d.Severity == diag.Error {
-				panic(d.Summary)
-			}
-		}
-	})
-}
-
-func testAccCheckScyllaDBCloudClusterExists(
-	ctx context.Context,
-	resourceName string,
-	cluster *model.Cluster,
-) resource.TestCheckFunc {
-	return func(s *terraform.State) error {
-		client := getClientFromProvider(provider)
-
-		rs, ok := s.RootModule().Resources[resourceName]
-		if !ok {
-			return errors.Errorf("resource %q not found", resourceName)
-		}
-
-		clusterID, err := parseClusterIDFromResourceID(rs.Primary.ID)
-		if err != nil {
-			return err
-		}
-
-		clusterResponse, err := client.GetCluster(ctx, clusterID)
-		if err != nil {
-			return errors.Wrapf(err, "error retrieving cluster %d", clusterID)
-		}
-
-		*cluster = *clusterResponse
-
-		return nil
-	}
-}
-
-func testAccCheckScyllaDBCloudClusterDestroy(ctx context.Context) resource.TestCheckFunc {
-	return func(s *terraform.State) error {
-		client := getClientFromProvider(provider)
-
-		for _, rs := range s.RootModule().Resources {
-			if rs.Type != "scylladbcloud_cluster" {
-				continue
-			}
-
-			clusterID, err := parseClusterIDFromResourceID(rs.Primary.ID)
-			if err != nil {
-				return err
-			}
-
-			_, err = client.GetCluster(ctx, clusterID)
-			if err == nil {
-				return errors.Errorf("cluster %d still exists", clusterID)
-			}
-		}
-
-		return nil
-	}
-}
-
-func envGCPBYOAID() string {
-	return os.Getenv("TEST_SCYLLADB_CLOUD_GCP_BYOA_ID")
-}
-
-func envEARKeyID() string {
-	return os.Getenv("TEST_SCYLLADB_CLOUD_EAR_KEY_ID")
-}
-
-func getClientFromProvider(provider *schema.Provider) *scylla.Client {
-	return provider.Meta().(*scylla.Client)
-}
-
-func parseClusterIDFromResourceID(resourceID string) (int64, error) {
-	if resourceID == "" {
-		return 0, errors.Errorf("cluster ID not set")
-	}
-	id, err := strconv.ParseInt(resourceID, 10, 64)
-	if err != nil {
-		return 0, errors.Wrapf(err, "invalid cluster ID %q", resourceID)
-	}
-	return id, nil
 }

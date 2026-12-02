@@ -37,7 +37,7 @@ func TestListClusters(t *testing.T) {
 			name: "clusters with a placeholder instance",
 			clusters: `[{"id":42,"status":"QUEUED","dataCenters":null,"instance":` + placeholderInstance + `},` +
 				`{"id":43,"status":"ACTIVE","dcCount":1,"dataCenters":[{"id":5}],"instance":` + placeholderInstance + `}]`,
-			want: []model.ClusterSummary{{ID: 42}, {ID: 43, DCCount: 1}},
+			want: []model.ClusterSummary{{ID: 42, Status: "QUEUED"}, {ID: 43, Status: "ACTIVE", DCCount: 1}},
 		},
 		{
 			// The API sends an error instead of the cluster fields, and no ID.

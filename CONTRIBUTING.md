@@ -20,7 +20,8 @@ We welcome contributions to this repository. Here are some guidelines to follow 
 - The maintainers will review your pull request and may request changes or ask questions.
     - Try to rebase your PR against main on a regular basis.
     - Try to avoid merging in main your branch instead of rebasing.
-- Merge your PR after getting at least one approval (two are preferable on larger PRs).
+- Add your PR to the merge queue after getting at least one approval (two are preferable on larger PRs).
+  The queue rebases the PR on `main`, runs the required checks again, and merges the PR when they pass.
 
 ## PR titles
 
@@ -151,25 +152,65 @@ Run unit tests with:
 make test
 ```
 
+The tests in `internal/provider/config_errors_test.go` plan invalid
+configurations with Terraform and check the error that the user sees. They
+use a fake API and create nothing. They use the `terraform` binary in
+`PATH`, or download the latest version when `PATH` has none. Add a case
+there when you add a validator, a `ConflictsWith` rule or a check in
+`CustomizeDiff`. A case with `xfail` is an expected failure: the plan
+accepts its invalid value today, so the test reports it as skipped. When
+you add its check, the case passes and the test fails: remove `xfail`, and
+set `err` to the exact message.
+
+Any test can mark an expected failure with `xfail.Run` from
+`internal/xfail`. It works like a strict `xfail` in pytest: a failure
+skips the test, and a pass fails it. Give it the ticket that fixes the
+failure:
+
+```go
+xfail.Run(t, "CLOUD-5786", func(t *xfail.T) {
+	resource.UnitTest(t, testCase)
+})
+```
+
 ## Acceptance Tests
 
 Acceptance tests create real resources in ScyllaDB Cloud, so they require valid credentials and may incur costs.
 
-### Required Environment Variables
+### Environment Variables
+
+`.envrc.example` lists these variables. Copy it to `.envrc`, set the
+values, and load it with `source .envrc` or with
+[direnv](https://direnv.net/). Git ignores `.envrc`, so your token stays
+out of the repository.
 
 | Variable | Description | Required |
 |----------|-------------|----------|
 | `SCYLLADB_CLOUD_TOKEN` | API token for authentication | Yes |
-| `SCYLLADB_CLOUD_ENDPOINT` | Custom API endpoint (optional) | No |
-| `SCYLLADB_CLOUD_GCP_BYOA_ID` | GCP BYOA credential ID for BYOA tests | For GCP BYOA tests only |
+| `SCYLLADB_CLOUD_ENDPOINT` | API endpoint, for example `https://api.cloud.scylladb.com` | Yes |
+| `SCYLLADB_CLOUD_TRACE` | Trace ID that the API calls send. Without it, each run makes a new one | No |
+| `TEST_SCYLLADB_CLOUD_GCP_BYOA_ID` | GCP BYOA credential ID | For the GCP BYOA tests only |
+| `TEST_SCYLLADB_CLOUD_EAR_KEY_ID` | Customer-managed key ID for encryption at rest | For the encryption key tests only |
+| `TEST_SCYLLADB_CLOUD_PEER_VPC_ID`, `TEST_SCYLLADB_CLOUD_PEER_ACCOUNT_ID`, `TEST_SCYLLADB_CLOUD_PEER_CIDR` | An AWS VPC in `us-east-1` for the VPC peering in `basicAWS`. Its CIDR must not overlap `10.0.1.0/24` | No. Without them, `basicAWS` skips the VPC peering |
 
 ### Running Acceptance Tests
 
-Run all acceptance tests:
+Run the smoke set, for a pull request. It creates one cluster on AWS, one on
+GCP and one from an old provider release, so it takes about 30 minutes:
+
+```bash
+make testacc-short
+```
+
+Run all acceptance tests, for a release or a nightly run:
 
 ```bash
 make testacc
 ```
+
+A new acceptance test is long by default: start it with
+`acctest.SkipIfShort(t)`. Leave the call out only when the test must run for
+each pull request, and check on an existing cluster when you can.
 
 Run a specific test:
 
@@ -177,8 +218,82 @@ Run a specific test:
 make testacc run=TestAccScyllaDBCloudCluster_basicAWS
 ```
 
-List all available acceptance tests:
+List all acceptance tests:
 
 ```bash
-make list-acc-tests
+make list-testacc
 ```
+
+The debug logs are off by default, because they are very long. To write
+them to one file for each test, set the log level and a path with `%s`,
+which Terraform replaces with the test name. Keep the logs out of the
+repository, because they contain API requests:
+
+```bash
+mkdir -p /tmp/tf-acc-logs
+TF_LOG=DEBUG TF_ACC_LOG=DEBUG TF_LOG_PATH_MASK=/tmp/tf-acc-logs/%s.log \
+  make testacc run=TestAccScyllaDBCloudCluster_basicAWS
+```
+
+`TF_LOG` sets the level of the provider log and `TF_ACC_LOG` sets the level
+of the Terraform log. Without `TF_LOG_PATH_MASK`, the logs go to the test
+output.
+
+The Terraform configurations of the acceptance tests are in
+`internal/provider/testdata`, not in Go strings. Most tests use
+`testdata/cluster` and set its variables with `testAccAWSClusterVars` or
+`testAccGCPClusterVars`. A test of an upgrade from an old release pins that
+release in its own directory, under `required_providers`. `make lint` runs
+`terraform fmt -check` on these files.
+
+### Leaked Clusters
+
+A test destroys its cluster at the end. A run that stops early, for
+example on a timeout, a Ctrl+C or a cancelled CI job, leaves its clusters
+running, and they cost money. Each test resource has a name that starts
+with `tf-acc-test-`: give a new one its name with `acctest.RandomName`.
+
+To delete what earlier runs left behind:
+
+```bash
+make sweep
+```
+
+The sweeper deletes every cluster whose name starts with `tf-acc-test-` in
+the account of `SCYLLADB_CLOUD_TOKEN`, and logs each one. It does not touch
+other clusters. Do not run it while acceptance tests run on the same
+account: it also deletes their clusters.
+
+Before it deletes a private cluster, the sweeper deletes the cluster's
+VPC peerings and connections and waits until they are gone. A cluster
+delete does not delete its VPC peerings, and after the delete they cannot
+be listed. So if this step fails, the sweeper keeps the cluster: run
+`make sweep` again. The sweeper cannot clean the AWS side of a peering,
+in the peer VPC.
+
+The sweeper reports a cluster as deleted only when its delete request
+completes.
+
+### Acceptance Tests in CI
+
+The `Acceptance tests` workflow runs `make testacc` on `main` each night
+on `staging`, and when you start it from the Actions tab (**Run
+workflow**, from `main`). A manual run selects the environment, `staging`
+or `lab`, and can set a `-run` filter or run only the smoke set.
+
+The credentials and the Slack webhook come from the protected GitHub
+environment with the same name. Each environment has its own account. The
+workflow file lists what an environment needs.
+
+Each run sweeps leaked clusters before and after the tests. Only one run
+at a time uses an environment: a new run waits for the current one. A
+failed nightly run posts to Slack. A manual run posts only when you turn
+on its `notify` input.
+
+The make targets run the tests through
+[gotestsum](https://github.com/gotestyourself/gotestsum), from the `tool`
+list in `go.mod`. During a run, the job log shows each test when it ends,
+and its output opens on a click. The run summary lists the result of each
+test and the output of the failed tests. The
+`acceptance-logs-<environment>` artifact has all the test events in
+`go-test.json` and one debug log for each test.
