@@ -31,6 +31,18 @@ func TestIsEncryptionDisabledErr(t *testing.T) {
 	}
 }
 
+func TestIsDeletedErrors(t *testing.T) {
+	t.Parallel()
+	wrap := func(err *APIError) error { return fmt.Errorf("read: %w", err) }
+
+	require.True(t, IsClusterDeletedErr(wrap(&APIError{Message: "CLUSTER_DELETED"})))
+	require.False(t, IsClusterDeletedErr(errors.New("CLUSTER_DELETED")))
+	require.True(t, IsClusterConnectionDeletedErr(wrap(&APIError{Code: "083002"})))
+	require.False(t, IsClusterConnectionDeletedErr(&APIError{Code: "083001"}))
+	require.True(t, IsDeletedErr(wrap(&APIError{Code: "040001"})))
+	require.False(t, IsDeletedErr(&APIError{Code: "040002"}))
+}
+
 func TestIsEncryptionAtRestUnavailableErr(t *testing.T) {
 	t.Parallel()
 
