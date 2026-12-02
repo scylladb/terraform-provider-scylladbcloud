@@ -3,6 +3,8 @@
 package scyllatest
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -130,6 +132,34 @@ func (s *Server) Client(t testing.TB) *scylla.Client {
 	c.PollInterval = 5 * time.Millisecond
 	return c
 }
+
+// CancelOnResponse makes c call cancel after each response of the API, not
+// of c.V2. It reads the body before cancel, so that cancel cannot stop the
+// read. A test uses it to stop a wait at a known point, without a timer.
+func CancelOnResponse(c *scylla.Client, cancel context.CancelFunc) {
+	next := c.HTTPClient.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	c.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := next.RoundTrip(r)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		cancel()
+		return resp, nil
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
