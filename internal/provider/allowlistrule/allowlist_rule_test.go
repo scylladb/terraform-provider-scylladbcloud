@@ -1,7 +1,6 @@
 package allowlistrule
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,26 +11,136 @@ import (
 	"github.com/eapache/go-resiliency/retrier"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
+
+const (
+	rulesPath = "/account/1/cluster/3/network/firewall/allowed"
+	rulePath  = rulesPath + "/57"
+)
+
+func ruleConfig() map[string]any {
+	return map[string]any{"cluster_id": 3, "cidr_block": "192.0.2.20/32"}
+}
+
+// The API answers a create with every rule of the cluster.
+func TestCreateRule(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodPost, rulesPath, []model.AllowedIP{
+		{ID: 56, ClusterID: 3, Address: "198.51.100.0/24"},
+		{ID: 57, ClusterID: 3, Address: "192.0.2.20/32"},
+	})
+
+	state, diags := providertest.Apply(t, ResourceAllowlistRule(), srv.Client(t), nil, ruleConfig())
+
+	require.False(t, diags.HasError(), "%v", diags)
+	posts := srv.CallsTo(http.MethodPost, rulesPath)
+	require.Len(t, posts, 1)
+	require.JSONEq(t, `{"ipAddress":"192.0.2.20/32"}`, string(posts[0].Body))
+	require.Equal(t, "57", state.ID)
+	require.Equal(t, "57", state.Attributes["rule_id"])
+}
+
+func TestCreateRuleErrors(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		reply   scyllatest.Response
+		wantErr string
+	}{
+		{
+			name:    "rule not in the reply",
+			reply:   scyllatest.Response{Data: []model.AllowedIP{{ID: 56, Address: "198.51.100.0/24"}}},
+			wantErr: `unable to find allowlist rule for "192.0.2.20/32" cidr block`,
+		},
+		{
+			name:    "API rejects the create",
+			reply:   scyllatest.Response{Error: "UNKNOWN_ERROR"},
+			wantErr: "error creating allowlist rule",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodPost, rulesPath, tt.reply)
+
+			state, diags := providertest.Apply(t, ResourceAllowlistRule(), srv.Client(t), nil, ruleConfig())
+
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Nil(t, state)
+			require.Len(t, srv.CallsTo(http.MethodPost, rulesPath), 1)
+		})
+	}
+}
 
 // An imported rule starts from its ID alone, so Read must set every attribute.
 func TestReadSetsEveryAttribute(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
-	srv.Reply(http.MethodGet, "/account/1/clusters", map[string]any{"clusters": []any{map[string]any{"id": 3}}})
-	srv.Reply(http.MethodGet, "/account/1/cluster/3/network/firewall/allowed", []any{
-		map[string]any{"id": 57, "clusterId": 3, "address": "192.0.2.20/32"},
-	})
-	d := ResourceAllowlistRule().TestResourceData()
-	d.SetId("57")
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {{ID: 2}, {ID: 3}}})
+	srv.Reply(http.MethodGet, "/account/1/cluster/2/network/firewall/allowed", []model.AllowedIP{})
+	srv.Reply(http.MethodGet, rulesPath, []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "192.0.2.20/32"}})
 
-	require.False(t, resourceAllowlistRuleRead(context.Background(), d, srv.Client(t)).HasError())
-	require.Equal(t, "57", d.Id())
-	require.Equal(t, 57, d.Get("rule_id"))
-	require.Equal(t, 3, d.Get("cluster_id"))
-	require.Equal(t, "192.0.2.20/32", d.Get("cidr_block"))
+	state, diags := providertest.Read(t, ResourceAllowlistRule(), srv.Client(t), providertest.State("57", nil))
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Equal(t, "57", state.ID)
+	require.Equal(t, "57", state.Attributes["rule_id"])
+	require.Equal(t, "3", state.Attributes["cluster_id"])
+	require.Equal(t, "192.0.2.20/32", state.Attributes["cidr_block"])
+}
+
+func TestDeleteRule(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		reply   scyllatest.Response
+		wantErr string
+	}{
+		{name: "deleted", reply: scyllatest.Response{}},
+		{name: "cluster already deleted", reply: scyllatest.Response{Error: "040001"}},
+		{name: "API error", reply: scyllatest.Response{Error: "UNKNOWN_ERROR"}, wantErr: "error deleting allowlist rule"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodDelete, rulePath, tt.reply)
+
+			diags := providertest.Destroy(t, ResourceAllowlistRule(), srv.Client(t),
+				providertest.State("57", map[string]string{"cluster_id": "3"}))
+
+			require.Len(t, srv.CallsTo(http.MethodDelete, rulePath), 1)
+			if tt.wantErr == "" {
+				require.False(t, diags.HasError(), "%v", diags)
+				return
+			}
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+		})
+	}
+}
+
+// The API answers 000002 for a rule that is not active in the cluster. The
+// code also means "other account", so delete must read the rule list to know
+// that the rule is gone.
+func TestDeleteRuleGone(t *testing.T) {
+	t.Parallel()
+	xfail.Run(t, "CLOUD-6168", func(t *xfail.T) {
+		srv := scyllatest.New(t.T)
+		srv.Error(http.MethodDelete, rulePath, "000002")
+		srv.Reply(http.MethodGet, rulesPath, []model.AllowedIP{{ID: 56, ClusterID: 3, Address: "198.51.100.0/24"}})
+
+		diags := providertest.Destroy(t.T, ResourceAllowlistRule(), srv.Client(t.T),
+			providertest.State("57", map[string]string{"cluster_id": "3"}))
+
+		require.False(t, diags.HasError(), "%v", diags)
+	})
 }
 
 // TestAllowlistRuleRead reads rule 9 from the clusters of the account. The
