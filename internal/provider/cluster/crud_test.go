@@ -1,0 +1,451 @@
+package cluster
+
+import (
+	"net/http"
+	"sync/atomic"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/stretchr/testify/require"
+
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+)
+
+const (
+	clusterPath     = "/account/1/cluster/3"
+	requestsPath    = clusterPath + "/request"
+	certificatePath = clusterPath + "/certificate"
+	createRequestID = 11
+)
+
+// standardConfig is the configuration of scyllatest.Cluster(3).
+func standardConfig() map[string]any {
+	return map[string]any{
+		"name":      "cluster-3",
+		"cloud":     "AWS",
+		"region":    scyllatest.AWSRegion,
+		"node_type": scyllatest.InstanceType,
+		"min_nodes": 3,
+	}
+}
+
+// xcloudConfig is the configuration of xcloudCluster.
+func xcloudConfig(targetUtilization float64) map[string]any {
+	return map[string]any{
+		"name":   "cluster-3",
+		"cloud":  "AWS",
+		"region": scyllatest.AWSRegion,
+		"scaling": []any{map[string]any{
+			"instance_families": []any{"i4i"},
+			"storage_policy":    []any{map[string]any{"min_gb": 100, "target_utilization": targetUtilization}},
+		}},
+	}
+}
+
+func xcloudScaling(targetUtilization float64) *model.Scaling {
+	return &model.Scaling{
+		Mode:             model.ScalingXCloud,
+		InstanceFamilies: []string{"i4i"},
+		Policies: &model.ScalingPolicies{
+			Storage: &model.ScalingStoragePolicy{Min: 100, TargetUtilization: targetUtilization},
+		},
+	}
+}
+
+func xcloudCluster(targetUtilization float64) *model.Cluster {
+	cl := scyllatest.Cluster(3)
+	cl.Datacenter.Scaling = xcloudScaling(targetUtilization)
+	cl.Datacenters[0].Scaling = cl.Datacenter.Scaling
+	return cl
+}
+
+// serveRequests answers the request list of cluster 3: create for the
+// CREATE_CLUSTER filter and inProgress for the IN_PROGRESS filter.
+func serveRequests(srv *scyllatest.Server, create, inProgress []model.ClusterRequest) {
+	srv.Handle(http.MethodGet, requestsPath, func(r *http.Request, _ []byte) scyllatest.Response {
+		if r.URL.Query().Get("type") == "CREATE_CLUSTER" {
+			return scyllatest.Response{Data: create}
+		}
+		return scyllatest.Response{Data: inProgress}
+	})
+}
+
+// serveCluster answers everything that a read of cl needs: a completed
+// create request, the cluster and no CA certificate.
+func serveCluster(srv *scyllatest.Server, cl *model.Cluster) {
+	serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: cl.ID, Status: "COMPLETED"}}, nil)
+	srv.ServeCluster(cl)
+	srv.Error(http.MethodGet, certificatePath, "041201")
+}
+
+// importCluster reads cl from its ID alone, as terraform import does.
+func importCluster(t *testing.T, srv *scyllatest.Server, c *scylla.Client, cl *model.Cluster) *terraform.InstanceState {
+	t.Helper()
+	serveCluster(srv, cl)
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
+	require.False(t, diags.HasError(), "%v", diags)
+	require.NotNil(t, state)
+	return state
+}
+
+func TestCreateStandardCluster(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	srv.Reply(http.MethodPost, createPath, map[string]any{"requestId": createRequestID})
+	srv.ServeRequest(createRequestID, 3, "COMPLETED")
+	srv.ServeCluster(scyllatest.Cluster(3))
+	srv.Reply(http.MethodGet, certificatePath, model.ClusterCertificate{Format: "PEM", Content: "cert"})
+
+	config := standardConfig()
+	config["scylla_version"] = scyllatest.OtherVersion
+	config["node_disk_size"] = scyllatest.InstanceDiskSize
+	state, diags := providertest.Apply(t, ResourceCluster(), c, nil, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	posts := srv.CallsTo(http.MethodPost, createPath)
+	require.Len(t, posts, 1)
+	require.Equal(t, model.ClusterCreateRequest{
+		ClusterName:          "cluster-3",
+		BroadcastType:        "PRIVATE",
+		CidrBlock:            "172.31.0.0/16",
+		CloudProviderID:      scyllatest.AWSProviderID,
+		RegionID:             scyllatest.AWSRegionID,
+		InstanceID:           scyllatest.InstanceID,
+		NumberOfNodes:        3,
+		ReplicationFactor:    3,
+		ScyllaVersionID:      scyllatest.OtherVersionID,
+		UserAPIInterface:     "CQL",
+		EnableDNSAssociation: true,
+		EncryptionAtRest:     &model.EncryptionAtRest{Provider: model.EncryptionProviderScyllaAWS},
+		Placement:            "true",
+	}, scyllatest.Body[model.ClusterCreateRequest](t, posts[0]))
+
+	require.Equal(t, "3", state.ID)
+	for k, want := range map[string]string{
+		"request_id":     "11",
+		"cluster_id":     "3",
+		"node_type":      scyllatest.InstanceType,
+		"node_disk_size": "468",
+		"node_count":     "3",
+		"datacenter":     "AWS_US_EAST_1",
+		"status":         "ACTIVE",
+		"ca_certificate": "cert",
+	} {
+		require.Equal(t, want, state.Attributes[k], k)
+	}
+}
+
+func TestCreateXCloudCluster(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	srv.Reply(http.MethodPost, createPath, map[string]any{"requestId": createRequestID})
+	srv.ServeRequest(createRequestID, 3, "COMPLETED")
+	srv.ServeCluster(xcloudCluster(0.8))
+	srv.Error(http.MethodGet, certificatePath, "041201")
+
+	state, diags := providertest.Apply(t, ResourceCluster(), c, nil, xcloudConfig(0.8))
+
+	require.False(t, diags.HasError(), "%v", diags)
+	req := scyllatest.Body[model.ClusterCreateRequest](t, srv.CallsTo(http.MethodPost, createPath)[0])
+	require.Equal(t, xcloudScaling(0.8), req.Scaling)
+	require.Zero(t, req.InstanceID)
+	require.Zero(t, req.NumberOfNodes)
+
+	require.Equal(t, "3", state.ID)
+	require.Equal(t, "i4i", state.Attributes["scaling.0.instance_families.0"])
+	require.Equal(t, "0.8", state.Attributes["scaling.0.storage_policy.0.target_utilization"])
+	require.Equal(t, "0", state.Attributes["min_nodes"])
+	require.Empty(t, state.Attributes["node_type"])
+}
+
+func TestCreateClusterAvailabilityZones(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	srv.Reply(http.MethodGet, "/account/1/cloud-account", []model.CloudAccount{
+		{ID: 5, CloudProviderID: scyllatest.AWSProviderID, Owner: "Customer", State: "ACTIVE"},
+		{ID: 6, CloudProviderID: scyllatest.AWSProviderID, Owner: "Scylla", State: "ACTIVE"},
+	})
+	srv.Reply(http.MethodGet, "/account/1/cloud-account/6/region/1/zones", []map[string]string{
+		{"id": "use1-az1"}, {"id": "use1-az2"}, {"id": "use1-az4"},
+	})
+	srv.Reply(http.MethodPost, createPath, map[string]any{"requestId": createRequestID})
+	srv.ServeRequest(createRequestID, 3, "COMPLETED")
+	cl := scyllatest.Cluster(3)
+	cl.Datacenter.Topology = &model.Topology{Racks: []model.Rack{{ZoneID: "use1-az4"}, {ZoneID: "use1-az1"}}}
+	srv.ServeCluster(cl)
+	srv.Error(http.MethodGet, certificatePath, "041201")
+
+	config := standardConfig()
+	config["availability_zone_ids"] = []any{"use1-az4", "use1-az1"}
+	config["replication_factor"] = 2
+	config["min_nodes"] = 4
+	state, diags := providertest.Apply(t, ResourceCluster(), c, nil, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	req := scyllatest.Body[model.ClusterCreateRequest](t, srv.CallsTo(http.MethodPost, createPath)[0])
+	require.Equal(t, []string{"use1-az1", "use1-az4"}, req.AvailabilityZoneIDs)
+	require.Equal(t, int64(2), req.ReplicationFactor)
+	require.Equal(t, "2", state.Attributes["availability_zone_ids.#"])
+}
+
+// A configuration that the API cannot take fails before the create request.
+func TestCreateClusterInvalidConfig(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		change  map[string]any
+		wantErr string
+	}{
+		{name: "unknown cloud", change: map[string]any{"cloud": "AZURE"}, wantErr: `unrecognized value "AZURE" for "cloud" attribute`},
+		{name: "unknown region", change: map[string]any{"region": "mars-1"}, wantErr: `unrecognized value "mars-1" for "region" attribute`},
+		{name: "unknown node type", change: map[string]any{"node_type": "i3.metal"}, wantErr: `unsupported node_type "i3.metal" in region us-east-1`},
+		{
+			name:    "node type with another disk size",
+			change:  map[string]any{"node_disk_size": 100},
+			wantErr: `unrecognized value combination: "i4i.large" for "node_type" and 100 for "node_disk_size" attributes`,
+		},
+		{name: "unknown version", change: map[string]any{"scylla_version": "4.0"}, wantErr: `unrecognized value "4.0" for "scylla_version" attribute`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			config := standardConfig()
+			for k, v := range tt.change {
+				config[k] = v
+			}
+
+			state, diags := providertest.Apply(t, ResourceCluster(), c, nil, config)
+
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Nil(t, state)
+		})
+	}
+}
+
+func TestReadCluster(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+
+	for k, want := range map[string]string{
+		"request_id":         "11",
+		"name":               "cluster-3",
+		"cloud":              "AWS",
+		"region":             scyllatest.AWSRegion,
+		"node_type":          scyllatest.InstanceType,
+		"node_disk_size":     "468",
+		"min_nodes":          "3",
+		"node_count":         "3",
+		"replication_factor": "3",
+		"scylla_version":     scyllatest.DefaultVersion,
+		"enable_vpc_peering": "true",
+		"enable_dns":         "true",
+		"cidr_block":         "172.31.0.0/16",
+		"node_private_ips.#": "3",
+		"ca_certificate":     "",
+	} {
+		require.Equal(t, want, state.Attributes[k], k)
+	}
+}
+
+// Read waits for a create that is still running, for example after an
+// interrupted apply.
+func TestReadClusterWaitsForCreate(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	serveCluster(srv, scyllatest.Cluster(3))
+	serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "IN_PROGRESS"}}, nil)
+	srv.Sequence(http.MethodGet, "/account/1/cluster/request/11",
+		scyllatest.Response{Data: model.ClusterRequest{ID: createRequestID, Status: "IN_PROGRESS"}},
+		scyllatest.Response{Data: model.ClusterRequest{ID: createRequestID, Status: "COMPLETED"}},
+	)
+
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Equal(t, "ACTIVE", state.Attributes["status"])
+	require.Len(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/request/11"), 2)
+}
+
+// A cluster deleted outside Terraform. The API answers 040001 for a deleted
+// cluster and CLUSTER_DELETED while the delete runs.
+func TestReadClusterDeleted(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		serve func(*scyllatest.Server)
+		// wantStatus is the status in the state, "" when the read removes
+		// the cluster from the state.
+		wantStatus string
+	}{
+		{name: "deleted", serve: func(srv *scyllatest.Server) {
+			srv.Error(http.MethodGet, requestsPath, "040001")
+		}, wantStatus: "DELETED"},
+		{name: "delete in progress", serve: func(srv *scyllatest.Server) {
+			serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "COMPLETED"}}, nil)
+			srv.Error(http.MethodGet, clusterPath, "CLUSTER_DELETED")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			tt.serve(srv)
+
+			state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
+
+			require.False(t, diags.HasError(), "%v", diags)
+			if tt.wantStatus == "" {
+				require.Nil(t, state)
+				return
+			}
+			require.Equal(t, "3", state.ID)
+			require.Equal(t, tt.wantStatus, state.Attributes["status"])
+		})
+	}
+}
+
+func TestUpdateMinNodesResizes(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+
+	resized := scyllatest.Cluster(3)
+	resized.Nodes = scyllatest.Nodes(3, 6)
+	srv.Handle(http.MethodPost, clusterPath+"/resize", func(*http.Request, []byte) scyllatest.Response {
+		srv.ServeCluster(resized)
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 21, Status: "QUEUED"}}
+	})
+	srv.ServeRequest(21, 3, "COMPLETED")
+
+	config := standardConfig()
+	config["min_nodes"] = 6
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	resizes := srv.CallsTo(http.MethodPost, clusterPath+"/resize")
+	require.Len(t, resizes, 1)
+	require.JSONEq(t, `{"dcNodes":[{"dcId":30,"wantedSize":6,"instanceTypeId":10}]}`, string(resizes[0].Body))
+	require.Equal(t, "6", state.Attributes["min_nodes"])
+	require.Equal(t, "6", state.Attributes["node_count"])
+}
+
+// A cluster that already has min_nodes nodes, for example after a resize
+// outside Terraform, gets no resize.
+func TestUpdateMinNodesAlreadyResized(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	resized := scyllatest.Cluster(3)
+	resized.Nodes = scyllatest.Nodes(3, 6)
+	srv.ServeCluster(resized)
+
+	config := standardConfig()
+	config["min_nodes"] = 6
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"))
+	require.Equal(t, "6", state.Attributes["node_count"])
+}
+
+func TestUpdateMinNodesWaitsForRunningRequest(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	var polls atomic.Int32
+	srv.Handle(http.MethodGet, requestsPath, func(r *http.Request, _ []byte) scyllatest.Response {
+		if r.URL.Query().Get("type") == "CREATE_CLUSTER" {
+			return scyllatest.Response{Data: []model.ClusterRequest{{ID: createRequestID, Status: "COMPLETED"}}}
+		}
+		if polls.Add(1) == 1 {
+			return scyllatest.Response{Data: []model.ClusterRequest{{ID: 20, Status: "IN_PROGRESS"}}}
+		}
+		return scyllatest.Response{Data: []model.ClusterRequest{}}
+	})
+	var pollsAtResize atomic.Int32
+	srv.Handle(http.MethodPost, clusterPath+"/resize", func(*http.Request, []byte) scyllatest.Response {
+		pollsAtResize.Store(polls.Load())
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 21, Status: "QUEUED"}}
+	})
+	srv.ServeRequest(21, 3, "COMPLETED")
+
+	config := standardConfig()
+	config["min_nodes"] = 6
+	_, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Len(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"), 1)
+	require.Equal(t, int32(2), pollsAtResize.Load(), "the resize must come after the wait")
+}
+
+func TestUpdateScaling(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, xcloudCluster(0.8))
+	srv.Handle(http.MethodPut, clusterPath+"/dc/30/scaling", func(*http.Request, []byte) scyllatest.Response {
+		srv.ServeCluster(xcloudCluster(0.7))
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 22, Status: "QUEUED"}}
+	})
+	srv.ServeRequest(22, 3, "COMPLETED")
+
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, xcloudConfig(0.7))
+
+	require.False(t, diags.HasError(), "%v", diags)
+	puts := srv.CallsTo(http.MethodPut, clusterPath+"/dc/30/scaling")
+	require.Len(t, puts, 1)
+	require.Equal(t, *xcloudScaling(0.7), scyllatest.Body[model.Scaling](t, puts[0]))
+	require.Equal(t, "0.7", state.Attributes["scaling.0.storage_policy.0.target_utilization"])
+}
+
+func TestDeleteCluster(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		reply   scyllatest.Response
+		wantErr string
+	}{
+		{name: "queued", reply: scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "QUEUED"}}},
+		{name: "already deleted", reply: scyllatest.Response{Error: "040001"}},
+		{
+			name:    "unknown request status",
+			reply:   scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "FAILED"}},
+			wantErr: `delete cluster returned unknown status "FAILED" for the cluster request 30 for the cluster 3`,
+		},
+		{name: "API error", reply: scyllatest.Response{Error: "040802"}, wantErr: "failed to delete the cluster"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodPost, clusterPath+"/delete", tt.reply)
+			state := providertest.State("3", map[string]string{"name": "cluster-3", "backup_retention_days": "7"})
+
+			diags := providertest.Destroy(t, ResourceCluster(), srv.Client(t), state)
+
+			deletes := srv.CallsTo(http.MethodPost, clusterPath+"/delete")
+			require.Len(t, deletes, 1)
+			require.JSONEq(t, `{"clusterName":"cluster-3","backupRetentionDays":7}`, string(deletes[0].Body))
+			if tt.wantErr == "" {
+				require.False(t, diags.HasError(), "%v", diags)
+				return
+			}
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+		})
+	}
+}
