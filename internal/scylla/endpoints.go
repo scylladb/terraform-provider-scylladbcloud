@@ -56,6 +56,25 @@ func (c *Client) ListCloudProviderInstancesPerRegion(ctx context.Context, provid
 	return result.Instances, nil
 }
 
+// GetClusterBroadcastType returns the broadcast type of a cluster, PRIVATE or
+// PUBLIC. ListClusters does not return it. Unlike GetCluster, it also works
+// for a cluster that does not have exactly one datacenter. It decodes only
+// this field: without enriched=true, other fields such as scyllaVersion do
+// not match model.Cluster.
+func (c *Client) GetClusterBroadcastType(ctx context.Context, clusterID int64) (string, error) {
+	var result struct {
+		Cluster struct {
+			BroadcastType string `json:"broadcastType"`
+		} `json:"cluster"`
+	}
+
+	path := fmt.Sprintf("/account/%d/cluster/%d", c.AccountID, clusterID)
+	if err := c.get(ctx, path, &result); err != nil {
+		return "", err
+	}
+	return result.Cluster.BroadcastType, nil
+}
+
 func (c *Client) GetCluster(ctx context.Context, clusterID int64) (*model.Cluster, error) {
 	var result struct {
 		Cluster model.Cluster `json:"cluster"`

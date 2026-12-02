@@ -73,9 +73,14 @@ func SweepClusters(ctx context.Context, c *scylla.Client, logf func(format strin
 
 // sweepNetwork deletes the VPC peerings and the connections of a cluster and
 // waits until they are gone. Only a private cluster has them: the API
-// rejects these calls for other clusters.
+// rejects these calls for other clusters. The cluster list does not give the
+// broadcast type, so sweepNetwork reads it for each cluster.
 func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.Cluster, logf func(format string, args ...any)) error {
-	if cl.BroadcastType != "PRIVATE" {
+	broadcast, err := c.GetClusterBroadcastType(ctx, cl.ID)
+	if err != nil {
+		return fmt.Errorf("cannot read the broadcast type: %w", err)
+	}
+	if broadcast != "PRIVATE" {
 		return nil
 	}
 
