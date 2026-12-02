@@ -4,20 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
-	"github.com/eapache/go-resiliency/retrier"
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 	"github.com/stretchr/testify/require"
 )
+
+const createPath = "/account/1/cluster"
 
 func TestValidateMinNodesDiag(t *testing.T) {
 	t.Parallel()
@@ -535,38 +535,33 @@ func TestFetchCACertificate(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		status     int
-		body       string
+		reply      scyllatest.Response
 		prev       string
 		want       string
 		wantDiags  int
 		wantDetail string
 	}{
 		{
-			name:   "success",
-			status: http.StatusOK,
-			body:   `{"data":{"format":"PEM","content":"` + strings.ReplaceAll(pem, "\n", `\n`) + `"}}`,
-			prev:   "old",
-			want:   pem,
+			name:  "success",
+			reply: scyllatest.Response{Data: model.ClusterCertificate{Format: "PEM", Content: pem}},
+			prev:  "old",
+			want:  pem,
 		},
 		{
-			name:   "encryption disabled clears value",
-			status: http.StatusOK, // the gateway responds 200 with an error body
-			body:   `{"error":"041201"}`,
-			prev:   "old",
-			want:   "",
+			name:  "encryption disabled clears value",
+			reply: scyllatest.Response{Error: "041201"}, // the gateway responds 200 with an error body
+			prev:  "old",
+			want:  "",
 		},
 		{
-			name:   "encryption disabled clears value, direct API",
-			status: http.StatusBadRequest,
-			body:   `{"error":"041201"}`,
-			prev:   "old",
-			want:   "",
+			name:  "encryption disabled clears value, direct API",
+			reply: scyllatest.Response{Status: http.StatusBadRequest, Error: "041201"},
+			prev:  "old",
+			want:  "",
 		},
 		{
 			name:       "generic failure keeps previous value with warning",
-			status:     http.StatusInternalServerError,
-			body:       `{"error":"041200"}`,
+			reply:      scyllatest.Response{Status: http.StatusInternalServerError, Error: "041200"},
 			prev:       "old",
 			want:       "old",
 			wantDiags:  1,
@@ -578,26 +573,10 @@ func TestFetchCACertificate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, "/account/7/cluster/42/certificate", r.URL.Path)
-				w.WriteHeader(tt.status)
-				_, _ = w.Write([]byte(tt.body))
-			}))
-			defer srv.Close()
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodGet, "/account/1/cluster/42/certificate", tt.reply)
 
-			endpoint, err := url.Parse(srv.URL)
-			require.NoError(t, err)
-
-			client := &scylla.Client{
-				Endpoint:   endpoint,
-				Headers:    make(http.Header),
-				HTTPClient: srv.Client(),
-				Retry:      retrier.New(nil, nil),
-				RetryOnce:  retrier.New(nil, nil),
-				AccountID:  7,
-			}
-
-			got, diags := fetchCACertificate(context.Background(), client, 42, tt.prev)
+			got, diags := fetchCACertificate(context.Background(), srv.Client(t), 42, tt.prev)
 			require.Equal(t, tt.want, got)
 			require.Len(t, diags, tt.wantDiags)
 			if tt.wantDiags > 0 {
@@ -656,47 +635,30 @@ func TestCreateClusterWithEncryptionFallback(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var posts []*model.EncryptionAtRest
-
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/account/7/cluster":
-					var body model.ClusterCreateRequest
-					require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-					posts = append(posts, body.EncryptionAtRest)
-
-					if tt.createError != "" && body.EncryptionAtRest != nil {
-						w.WriteHeader(http.StatusBadRequest)
-						_, _ = w.Write([]byte(`{"error":"` + tt.createError + `"}`))
-						return
-					}
-					_, _ = w.Write([]byte(`{"data":{"requestId":11}}`))
-				case "/account/7/cluster/request/11":
-					_, _ = w.Write([]byte(`{"data":{"id":11,"clusterId":42}}`))
-				default:
-					t.Errorf("unexpected path %q", r.URL.Path)
+			srv := scyllatest.New(t)
+			srv.Handle(http.MethodPost, createPath, func(_ *http.Request, body []byte) scyllatest.Response {
+				var req model.ClusterCreateRequest
+				if err := json.Unmarshal(body, &req); err != nil {
+					t.Errorf("decode the create request: %v", err)
 				}
-			}))
-			defer srv.Close()
-
-			endpoint, err := url.Parse(srv.URL)
-			require.NoError(t, err)
-
-			client := &scylla.Client{
-				Endpoint:   endpoint,
-				Headers:    make(http.Header),
-				HTTPClient: srv.Client(),
-				Retry:      retrier.New(nil, nil),
-				RetryOnce:  retrier.New(nil, nil),
-				AccountID:  7,
-			}
+				if tt.createError != "" && req.EncryptionAtRest != nil {
+					return scyllatest.Response{Status: http.StatusBadRequest, Error: tt.createError}
+				}
+				return scyllatest.Response{Data: map[string]any{"requestId": 11}}
+			})
+			srv.Reply(http.MethodGet, "/account/1/cluster/request/11", model.ClusterRequest{ID: 11, ClusterID: 42})
 
 			req := &model.ClusterCreateRequest{
 				ClusterName:      "encrypted-by-default",
 				EncryptionAtRest: &model.EncryptionAtRest{Provider: model.EncryptionProviderScyllaAWS},
 			}
 
-			cr, diags, err := createClusterWithEncryptionFallback(context.Background(), client, req, tt.configured)
+			cr, diags, err := createClusterWithEncryptionFallback(context.Background(), srv.Client(t), req, tt.configured)
+
+			var posts []*model.EncryptionAtRest
+			for _, call := range srv.CallsTo(http.MethodPost, createPath) {
+				posts = append(posts, scyllatest.Body[model.ClusterCreateRequest](t, call).EncryptionAtRest)
+			}
 			require.Equal(t, tt.wantPosts, posts)
 
 			if tt.wantErr != "" {

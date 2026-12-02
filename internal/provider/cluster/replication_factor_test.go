@@ -3,16 +3,14 @@ package cluster
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"testing"
 
-	"github.com/eapache/go-resiliency/retrier"
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -354,27 +352,17 @@ func TestValidateAvailabilityZoneIDs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, "/account/7/cloud-account/5/region/1/zones", r.URL.Path)
-				_, _ = w.Write([]byte(`{"data":[` +
-					`{"id":"use1-az1"},{"id":"use1-az2"},{"id":"use1-az3"},` +
-					`{"id":"use1-az4"},{"id":"use1-az5"},{"id":"use1-az6"}]}`))
-			}))
-			defer srv.Close()
+			srv := scyllatest.New(t)
+			srv.Reply(http.MethodGet, "/account/1/cloud-account/5/region/1/zones", []map[string]string{
+				{"id": "use1-az1"},
+				{"id": "use1-az2"},
+				{"id": "use1-az3"},
+				{"id": "use1-az4"},
+				{"id": "use1-az5"},
+				{"id": "use1-az6"},
+			})
 
-			endpoint, err := url.Parse(srv.URL)
-			require.NoError(t, err)
-
-			client := &scylla.Client{
-				Endpoint:   endpoint,
-				Headers:    make(http.Header),
-				HTTPClient: srv.Client(),
-				Retry:      retrier.New(nil, nil),
-				RetryOnce:  retrier.New(nil, nil),
-				AccountID:  7,
-			}
-
-			err = validateAvailabilityZoneIDs(context.Background(), client, 5, 1, tt.azIDs)
+			err := validateAvailabilityZoneIDs(context.Background(), srv.Client(t), 5, 1, tt.azIDs)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

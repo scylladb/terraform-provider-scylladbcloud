@@ -116,6 +116,16 @@ func (s *Server) CallsTo(method, path string) []Call {
 	return out
 }
 
+// Body decodes the JSON body of c.
+func Body[T any](t testing.TB, c Call) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(c.Body, &v); err != nil {
+		t.Fatalf("scyllatest: decode the body of %s %s: %v", c.Method, c.Path, err)
+	}
+	return v
+}
+
 // Client returns a client for this server that skips metadata loading, does
 // not retry and polls cluster requests every few milliseconds.
 func (s *Server) Client(t testing.TB) *scylla.Client {
