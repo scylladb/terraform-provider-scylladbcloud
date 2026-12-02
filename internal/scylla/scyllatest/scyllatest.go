@@ -138,7 +138,13 @@ func Body[T any](t testing.TB, c Call) T {
 // not retry and polls cluster requests every few milliseconds.
 func (s *Server) Client(t testing.TB) *scylla.Client {
 	t.Helper()
-	c, err := scylla.NewClient(s.URL, "test-token", "scyllatest", "", false)
+	return s.ClientWithToken(t, "test-token")
+}
+
+// ClientWithToken is Client with the API token token.
+func (s *Server) ClientWithToken(t testing.TB, token string) *scylla.Client {
+	t.Helper()
+	c, err := scylla.NewClient(s.URL, token, "scyllatest", "", false)
 	if err != nil {
 		t.Fatalf("scylla.NewClient: %v", err)
 	}
