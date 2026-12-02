@@ -38,7 +38,7 @@ func testBroadcast(srv *scyllatest.Server, id int64, broadcast string) {
 func TestSweepClusters(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
-	srv.Reply(http.MethodGet, "/account/1/clusters", model.Clusters{Clusters: []model.Cluster{
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {
 		{ID: 1, ClusterName: "tf-acc-test-basic-aws-x62svfkq", Status: "ACTIVE"},
 		{ID: 2, ClusterName: "production", Status: "ACTIVE"},
 		{ID: 3, ClusterName: "tf-acc-test-gone-a1b2c3d4", Status: "DELETED"},
@@ -77,7 +77,7 @@ func TestSweepClusters(t *testing.T) {
 func TestSweepClustersDeletesNetworkFirst(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
-	srv.Reply(http.MethodGet, "/account/1/clusters", model.Clusters{Clusters: []model.Cluster{
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {
 		{ID: 1, ClusterName: "tf-acc-test-basic-aws-x62svfkq", Status: "ACTIVE"},
 	}})
 	testBroadcast(srv, 1, "PRIVATE")
@@ -130,7 +130,7 @@ func TestSweepClustersDeletesNetworkFirst(t *testing.T) {
 func TestSweepClustersKeepsClusterAfterNetworkError(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
-	srv.Reply(http.MethodGet, "/account/1/clusters", model.Clusters{Clusters: []model.Cluster{
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {
 		{ID: 1, ClusterName: "tf-acc-test-basic-aws-x62svfkq", Status: "ACTIVE"},
 	}})
 	testBroadcast(srv, 1, "PRIVATE")
@@ -152,7 +152,7 @@ func TestSweepClustersKeepsClusterAfterNetworkError(t *testing.T) {
 func TestSweepClustersKeepsClusterAfterBroadcastError(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
-	srv.Reply(http.MethodGet, "/account/1/clusters", model.Clusters{Clusters: []model.Cluster{
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {
 		{ID: 1, ClusterName: "tf-acc-test-basic-aws-x62svfkq", Status: "ACTIVE"},
 	}})
 	srv.Fail(http.MethodGet, "/account/1/cluster/1", http.StatusInternalServerError, "000000")
