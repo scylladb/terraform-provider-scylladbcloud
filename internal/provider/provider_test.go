@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -348,23 +349,41 @@ func testAccResourceID(key string) resource.ImportStateIdFunc {
 	}
 }
 
+// TestAccScyllaDBCloudCluster_xcloudAWS also updates the scaling policies in
+// place. No new value needs more capacity. The cluster also does not scale
+// in: vcpu_policy.min is for the whole cluster, and the smallest 3-node i4i
+// cluster with at least 7 vCPUs (3 i4i.xlarge, 12 vCPUs) is also the
+// smallest with at least 8.
 func TestAccScyllaDBCloudCluster_xcloudAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
 	resourceName := acctest.RandomName("xcloud-aws")
 	vars := config.Variables{"name": config.StringVariable(resourceName)}
+	updated := config.Variables{
+		"name":               config.StringVariable(resourceName),
+		"min_gb":             config.IntegerVariable(400),
+		"target_utilization": config.FloatVariable(0.8),
+		"vcpu_min":           config.IntegerVariable(7),
+	}
+	policyPath := tfjsonpath.New("scaling").AtSliceIndex(0)
 
 	var cluster model.Cluster
+
+	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV5ProviderFactories: protoV5ProviderFactories,
 		CheckDestroy:             acctest.CheckClusterDestroyed(t),
 		TerraformVersionChecks:   testAccImportBlockVersion,
-		Steps: append([]resource.TestStep{
+		Steps: slices.Concat([]resource.TestStep{
 			{
 				ConfigDirectory: testAccClusterXCloudDir,
 				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
+					clusterIDCompare.AddStateValue(
+						"scylladbcloud_cluster.test",
+						tfjsonpath.New("cluster_id"),
+					),
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("scaling"),
@@ -398,7 +417,61 @@ func TestAccScyllaDBCloudCluster_xcloudAWS(t *testing.T) {
 				),
 			},
 			// Read takes another path for a cluster with a scaling block.
-		}, testAccClusterImportSteps(testAccClusterXCloudDir, vars)...),
+		},
+			testAccClusterImportSteps(testAccClusterXCloudDir, vars),
+			[]resource.TestStep{
+				{
+					ConfigDirectory: testAccClusterXCloudDir,
+					ConfigVariables: updated,
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+							testAccExpectOnlyChanged("scylladbcloud_cluster.test", "scaling"),
+						},
+					},
+					ConfigStateChecks: []statecheck.StateCheck{
+						clusterIDCompare.AddStateValue(
+							"scylladbcloud_cluster.test",
+							tfjsonpath.New("cluster_id"),
+						),
+						statecheck.ExpectKnownValue(
+							"scylladbcloud_cluster.test",
+							policyPath.AtMapKey("storage_policy").AtSliceIndex(0).AtMapKey("min_gb"),
+							knownvalue.Int64Exact(400),
+						),
+						statecheck.ExpectKnownValue(
+							"scylladbcloud_cluster.test",
+							policyPath.AtMapKey("storage_policy").AtSliceIndex(0).AtMapKey("target_utilization"),
+							knownvalue.Float64Exact(0.8),
+						),
+						statecheck.ExpectKnownValue(
+							"scylladbcloud_cluster.test",
+							policyPath.AtMapKey("vcpu_policy").AtSliceIndex(0).AtMapKey("min"),
+							knownvalue.Int64Exact(7),
+						),
+					},
+					Check: resource.ComposeTestCheckFunc(
+						acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
+						func(*terraform.State) error {
+							if n := len(cluster.Datacenters); n != 1 {
+								return fmt.Errorf("expected 1 datacenter, got %d", n)
+							}
+							s := cluster.Datacenters[0].Scaling
+							if s == nil || s.Policies == nil || s.Policies.Storage == nil || s.Policies.VCPU == nil {
+								return fmt.Errorf("the cluster has no storage or vCPU policy: %+v", s)
+							}
+							wantStorage := model.ScalingStoragePolicy{Min: 400, TargetUtilization: 0.8}
+							wantVCPU := model.ScalingVCPUPolicy{Min: 7}
+							if *s.Policies.Storage != wantStorage || *s.Policies.VCPU != wantVCPU {
+								return fmt.Errorf("expected the policies %+v, %+v in the API, got %+v, %+v",
+									wantStorage, wantVCPU, *s.Policies.Storage, *s.Policies.VCPU)
+							}
+							return nil
+						},
+					),
+				},
+			},
+		),
 	})
 }
 
@@ -445,15 +518,45 @@ func TestAccScyllaDBCloudCluster_basicAWSSingleAZ(t *testing.T) {
 	})
 }
 
-func TestAccScyllaDBCloudCluster_basicAWSScaleOut(t *testing.T) {
+// TestAccScyllaDBCloudCluster_updateAWS updates each in-place field of a
+// Standard cluster in its own step: min_nodes, then backup_retention_days.
+// The API does not return backup_retention_days. The provider sends it only
+// when it deletes the cluster, so the test checks it only in the state.
+func TestAccScyllaDBCloudCluster_updateAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
-	resourceName := acctest.RandomName("basic-aws-scale-out")
+	resourceName := acctest.RandomName("update-aws")
 	scaledOut := testAccAWSClusterVars(resourceName)
 	scaledOut["min_nodes"] = config.IntegerVariable(6)
 
 	var cluster model.Cluster
 
 	clusterIDCompare := statecheck.CompareValue(compare.ValuesSame())
+
+	retentionStep := func(days int) resource.TestStep {
+		vars := maps.Clone(scaledOut)
+		vars["backup_retention_days"] = config.IntegerVariable(days)
+		return resource.TestStep{
+			ConfigDirectory: testAccClusterDir,
+			ConfigVariables: vars,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+					testAccExpectOnlyChanged("scylladbcloud_cluster.test", "backup_retention_days"),
+				},
+			},
+			ConfigStateChecks: []statecheck.StateCheck{
+				clusterIDCompare.AddStateValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("cluster_id"),
+				),
+				statecheck.ExpectKnownValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("backup_retention_days"),
+					knownvalue.Int32Exact(int32(days)),
+				),
+			},
+		}
+	}
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
@@ -488,8 +591,8 @@ func TestAccScyllaDBCloudCluster_basicAWSScaleOut(t *testing.T) {
 				ConfigVariables: scaledOut,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectNonEmptyPlan(),
 						plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+						testAccExpectOnlyChanged("scylladbcloud_cluster.test", "min_nodes"),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
@@ -508,7 +611,19 @@ func TestAccScyllaDBCloudCluster_basicAWSScaleOut(t *testing.T) {
 						knownvalue.Int32Exact(6),
 					),
 				},
+				Check: resource.ComposeTestCheckFunc(
+					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
+					func(*terraform.State) error {
+						if n := len(model.NodesByStatus(cluster.Nodes, "ACTIVE")); n != 6 {
+							return fmt.Errorf("expected 6 active nodes in the API, got %d", n)
+						}
+						return nil
+					},
+				),
 			},
+			retentionStep(2),
+			// Back to 0, so that the destroy does not keep backups.
+			retentionStep(0),
 		},
 	})
 }
