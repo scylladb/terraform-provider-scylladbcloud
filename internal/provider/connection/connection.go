@@ -23,8 +23,11 @@ import (
 const (
 	clusterConnectionRetryTimeout  = 40 * time.Minute
 	clusterConnectionDeleteTimeout = 90 * time.Minute
-	clusterConnectionRetryDelay    = 5 * time.Second
 )
+
+// clusterConnectionRetryDelay is the wait before the first status check. It
+// is a variable so that unit tests can set it to 0.
+var clusterConnectionRetryDelay = 5 * time.Second
 
 func ResourceClusterConnection() *schema.Resource {
 	return &schema.Resource{
