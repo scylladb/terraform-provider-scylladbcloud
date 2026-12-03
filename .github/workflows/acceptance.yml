@@ -47,11 +47,8 @@ on:
         description: Regular expression for go test -run
         default: ".*"
       terraform:
-        description: Terraform version (1.5.7 is the minimum that the provider supports)
-        type: choice
-        options:
-          - latest
-          - "1.5.7"
+        description: Terraform version, for example 1.5.7 (the minimum that the provider supports), or latest
+        type: string
         default: latest
       short:
         description: Run only the smoke set (make testacc-short)

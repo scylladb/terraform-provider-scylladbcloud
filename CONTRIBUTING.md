@@ -301,7 +301,7 @@ A test that needs a newer Terraform than 1.5 must say so with a
 older versions and does not fail. When you raise the minimum version,
 change it in this section, in the provider docs
 (`templates/index.md.tmpl`), in `acceptance-weekly.yml` and in the
-`terraform` choice of `acceptance.yml`.
+description of the `terraform` input of `acceptance.yml`.
 
 ### Leaked Clusters
 
@@ -343,9 +343,10 @@ tests on `main`. Two schedules call it, and each one sets its inputs:
 
 You can also start it from the Actions tab (**Acceptance tests → Run
 workflow**, from `main`). A manual run selects the environment, `staging`
-or `lab`, and the Terraform version, `latest` (the default) or `1.5.7`.
-It can also set a `-run` filter or run only the smoke set. Before a
-release, start a manual run with `1.5.7`.
+or `lab`, and the Terraform version: `latest` (the default) or a version
+such as `1.9.8`, for example to check a bug report from a user of that
+version. It can also set a `-run` filter or run only the smoke set.
+Before a release, start a manual run with `1.5.7`.
 
 The credentials and the Slack webhook come from the protected GitHub
 environment with the same name. Each environment has its own account.
