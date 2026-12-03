@@ -192,6 +192,7 @@ out of the repository.
 | `TEST_SCYLLADB_CLOUD_GCP_BYOA_ID` | GCP BYOA credential ID | For the GCP BYOA tests only |
 | `TEST_SCYLLADB_CLOUD_EAR_KEY_ID` | Customer-managed key ID for encryption at rest | For the encryption key tests only |
 | `TEST_SCYLLADB_CLOUD_PEER_VPC_ID`, `TEST_SCYLLADB_CLOUD_PEER_ACCOUNT_ID`, `TEST_SCYLLADB_CLOUD_PEER_CIDR` | An AWS VPC in `us-east-1` for the VPC peering in `basicAWS`. Its CIDR must not overlap `10.0.1.0/24` | No. Without them, `basicAWS` skips the VPC peering |
+| `TEST_SCYLLADB_CLOUD_REGION_PEER_VPC_ID`, `TEST_SCYLLADB_CLOUD_REGION_PEER_ACCOUNT_ID`, `TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR`, `TEST_SCYLLADB_CLOUD_REGION_PEER_REGION` | An AWS VPC in a region where ScyllaDB Cloud does not deploy clusters, such as `eu-central-2`, and that region. Its CIDR must not overlap `10.0.1.0/24` | No. Without them, `TestAccScyllaDBCloudVPCPeering_awsPeerRegion` skips |
 
 ### Running Acceptance Tests
 
