@@ -21,15 +21,10 @@ func DataSourceCQLAuth() *schema.Resource {
 			Read: schema.DefaultTimeout(20 * time.Minute),
 		},
 
+		// Keep version 1 with no upgrader. Terraform does not upgrade data
+		// source state, but "terraform show -json" and remote state writes
+		// fail when the state version is not equal to this version.
 		SchemaVersion: 1,
-
-		StateUpgraders: []schema.StateUpgrader{
-			{
-				Version: 0,
-				Type:    dataSourceCQLAuthV0().CoreConfigSchema().ImpliedType(),
-				Upgrade: dataSourceCQLAuthUpgradeFrom0,
-			},
-		},
 
 		Schema: map[string]*schema.Schema{
 			"cluster_id": {
