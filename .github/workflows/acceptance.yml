@@ -2,10 +2,11 @@ name: Acceptance tests
 
 # The acceptance tests create real clusters, so they run only on a schedule
 # or when a person starts them from the Actions tab. They never run for a
-# pull request.
+# pull request. The schedules are in acceptance-nightly.yml and
+# acceptance-weekly.yml, and each one sets the inputs of this workflow.
 #
 # The job reads its credentials from the environment that the run selects:
-# lab or staging. The nightly run uses staging. Protect each environment so
+# lab or staging. The scheduled runs use staging. Protect each environment so
 # that only main can use it:
 #   secrets: SCYLLADB_CLOUD_TOKEN, SLACK_WEBHOOK_URL (optional)
 #   variables: SCYLLADB_CLOUD_ENDPOINT, and the optional TEST_SCYLLADB_CLOUD_*
@@ -15,8 +16,24 @@ name: Acceptance tests
 # each cluster with the tf-acc-test- prefix in the account, also the clusters
 # of a person who runs the tests on the same account.
 on:
-  schedule:
-    - cron: "0 1 * * *"
+  workflow_call:
+    inputs:
+      run_kind:
+        description: The name of the run in the Slack report
+        type: string
+        required: true
+      environment:
+        type: string
+        default: staging
+      terraform:
+        type: string
+        default: latest
+      short:
+        type: boolean
+        default: false
+      notify:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       environment:
@@ -29,33 +46,36 @@ on:
       run:
         description: Regular expression for go test -run
         default: ".*"
+      terraform:
+        description: Terraform version, for example 1.5.7 (the minimum that the provider supports), or latest
+        type: string
+        default: latest
       short:
         description: Run only the smoke set (make testacc-short)
         type: boolean
         default: false
       notify:
-        description: Report a failure to Slack, as a nightly run does
+        description: Report a failure to Slack, as a scheduled run does
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-# Two runs on the same account must not overlap: the sweep of one run
-# deletes the clusters of the other run. Each environment has its own
-# account, so runs on different environments can overlap.
-# A scheduled run has no inputs, so it uses staging.
-concurrency:
-  group: ${{ github.workflow }}-${{ inputs.environment || 'staging' }}
-  cancel-in-progress: false
-
 jobs:
   acceptance:
-    name: acceptance (${{ inputs.environment || 'staging' }})
+    name: acceptance (${{ inputs.environment }}, Terraform ${{ inputs.terraform }})
     runs-on: ubuntu-latest
     environment:
-      name: ${{ inputs.environment || 'staging' }}
+      name: ${{ inputs.environment }}
       deployment: false
+    # Two runs on the same account must not overlap: the sweep of one run
+    # deletes the clusters of the other run. Each environment has its own
+    # account, so runs on different environments can overlap. The group
+    # name is fixed: github.workflow is the name of the calling workflow.
+    concurrency:
+      group: acceptance-${{ inputs.environment }}
+      cancel-in-progress: false
     # Room for both sweeps, the tests and the setup.
     timeout-minutes: 215
     env:
@@ -71,6 +91,7 @@ jobs:
       TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR: ${{ vars.TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR }}
       TEST_SCYLLADB_CLOUD_REGION_PEER_REGION: ${{ vars.TEST_SCYLLADB_CLOUD_REGION_PEER_REGION }}
       LOG_DIR: ${{ github.workspace }}/acceptance-logs
+      TERRAFORM_VERSION: ${{ inputs.terraform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,7 +102,10 @@ jobs:
           cache: true
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
+          terraform_version: ${{ inputs.terraform }}
           terraform_wrapper: false
+      - name: Show the Terraform version
+        run: terraform version
 
       - name: Sweep clusters of earlier runs
         timeout-minutes: 35
@@ -112,7 +136,7 @@ jobs:
         run: |
           [ -f "$LOG_DIR/go-test.json" ] || exit 0
           {
-            echo '### Acceptance tests'
+            echo "### Acceptance tests, Terraform $TERRAFORM_VERSION"
             echo '```'
             go tool gotestsum --format standard-verbose --hide-summary=all \
               --raw-command -- cat "$LOG_DIR/go-test.json" \
@@ -126,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-logs-${{ inputs.environment || 'staging' }}
+          name: acceptance-logs-${{ inputs.environment }}
           path: acceptance-logs/
           retention-days: 14
           if-no-files-found: ignore
@@ -139,18 +163,18 @@ jobs:
         timeout-minutes: 35
         run: make sweep
 
-      # The job limit cancels a run, it does not fail it. A manual run
-      # reports only when its notify input is on. The message has the
-      # failure lines of the summary and a warning when the last sweep
-      # failed. The Slack workflow behind the webhook adds the bold labels
-      # and the mention of the maintainers, and shows the values as plain
-      # text.
+      # The job limit cancels a run, it does not fail it. The scheduled runs
+      # set notify, and a manual run reports only when its notify input is
+      # on. The message has the failure lines of the summary and a warning
+      # when the last sweep failed. The Slack workflow behind the webhook
+      # adds the bold labels and the mention of the maintainers, and shows
+      # the values as plain text.
       - name: Report the failure to Slack
-        if: (failure() || cancelled()) && (github.event_name == 'schedule' || inputs.notify)
+        if: (failure() || cancelled()) && inputs.notify
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          RUN_KIND: ${{ github.event_name == 'schedule' && 'nightly' || 'manual' }}
-          ENVIRONMENT: ${{ inputs.environment || 'staging' }}
+          RUN_KIND: ${{ inputs.run_kind || 'manual' }}
+          ENVIRONMENT: ${{ inputs.environment }}
           JOB_STATUS: ${{ job.status }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SWEEP_AFTER: ${{ steps.sweep_after.outcome }}
@@ -165,7 +189,7 @@ jobs:
           if [ "$SWEEP_AFTER" != success ]; then
             details+=$'\n'"• ⚠️ The last sweep failed: test clusters can still run and cost money."
           fi
-          title="$RUN_KIND on $ENVIRONMENT · commit ${GITHUB_SHA:0:7} · $JOB_STATUS"
+          title="$RUN_KIND on $ENVIRONMENT · Terraform $TERRAFORM_VERSION · commit ${GITHUB_SHA:0:7} · $JOB_STATUS"
           jq -n --arg title "$title" --arg details "$details" --arg url "$RUN_URL" \
             '{title: $title, details: $details, run_url: $url}' |
             curl -sSf -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK_URL"

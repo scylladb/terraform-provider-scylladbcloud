@@ -1,0 +1,22 @@
+name: Acceptance tests (weekly)
+
+# The smoke set with Terraform 1.5.7, the minimum version in CONTRIBUTING.md,
+# each Sunday after the nightly run. The import blocks and the other parts
+# that depend on the Terraform version are in the smoke set.
+on:
+  schedule:
+    - cron: "0 5 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    uses: ./.github/workflows/acceptance.yml
+    with:
+      run_kind: weekly
+      environment: staging
+      terraform: "1.5.7"
+      short: true
+      notify: true
+    secrets: inherit

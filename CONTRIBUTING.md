@@ -284,6 +284,25 @@ The Terraform configurations of the acceptance tests are in
 release in its own directory, under `required_providers`. `make lint` runs
 `terraform fmt -check` on these files.
 
+### Terraform Versions
+
+The provider supports Terraform 1.5 and later. The acceptance tests use
+the `terraform` binary on your `PATH`. To test with a specific version,
+set `TF_ACC_TERRAFORM_VERSION`. The test framework then downloads that
+version and checks its checksum:
+
+```bash
+TF_ACC_TERRAFORM_VERSION=1.5.7 make testacc run=TestAccScyllaDBCloudCluster_basicAWS
+```
+
+A test that needs a newer Terraform than 1.5 must say so with a
+`TerraformVersionChecks` entry from the `tfversion` package, for example
+`tfversion.SkipBelow(tfversion.Version1_8_0)`. The test then skips on
+older versions and does not fail. When you raise the minimum version,
+change it in this section, in the provider docs
+(`templates/index.md.tmpl`), in `acceptance-weekly.yml` and in the
+description of the `terraform` input of `acceptance.yml`.
+
 ### Leaked Clusters
 
 A test destroys its cluster at the end. A run that stops early, for
@@ -314,19 +333,30 @@ completes.
 
 ### Acceptance Tests in CI
 
-The `Acceptance tests` workflow runs `make testacc` on `main` each night
-on `staging`, and when you start it from the Actions tab (**Run
+The `Acceptance tests` workflow (`acceptance.yml`) runs the acceptance
+tests on `main`. Two schedules call it, and each one sets its inputs:
+
+| Workflow | When | Tests | Terraform |
+|---|---|---|---|
+| `acceptance-nightly.yml` | each night | full set | latest |
+| `acceptance-weekly.yml` | each Sunday | smoke set | 1.5.7, the minimum |
+
+You can also start it from the Actions tab (**Acceptance tests → Run
 workflow**, from `main`). A manual run selects the environment, `staging`
-or `lab`, and can set a `-run` filter or run only the smoke set.
+or `lab`, and the Terraform version: `latest` (the default) or a version
+such as `1.9.8`, for example to check a bug report from a user of that
+version. It can also set a `-run` filter or run only the smoke set.
+Before a release, start a manual run with `1.5.7`.
 
 The credentials and the Slack webhook come from the protected GitHub
-environment with the same name. Each environment has its own account. The
-workflow file lists what an environment needs.
+environment with the same name. Each environment has its own account.
+`acceptance.yml` lists what an environment needs. The scheduled runs use
+`staging`.
 
 Each run sweeps leaked clusters before and after the tests. Only one run
 at a time uses an environment: a new run waits for the current one. A
-failed nightly run posts to Slack. A manual run posts only when you turn
-on its `notify` input.
+failed scheduled run posts to Slack. A manual run posts only when you
+turn on its `notify` input.
 
 The make targets run the tests through
 [gotestsum](https://github.com/gotestyourself/gotestsum), from the `tool`

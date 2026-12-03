@@ -12,6 +12,8 @@ You must configure the provider with proper credentials before you can use it. S
 
 Use the navigation menu on the left to read about the available data sources and resources.
 
+The provider supports Terraform 1.5 and later.
+
 ## Example Usage
 
 ```terraform
