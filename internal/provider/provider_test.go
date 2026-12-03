@@ -26,7 +26,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/acctest"
-	providercluster "github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cluster"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
@@ -717,13 +716,13 @@ func TestAccScyllaDBCloudCluster_scaleOutFromOutside(t *testing.T) {
 				PreConfig: func() {
 					client := acctest.Client(t)
 
-					err := providercluster.WaitForNoInProgressRequests(ctx, client, cluster.ID)
+					err := client.AwaitNoInProgressRequests(ctx, cluster.ID)
 					require.NoError(t, err)
 
 					req, err := client.ResizeCluster(ctx, cluster.ID, cluster.Datacenter.ID, cluster.Datacenter.InstanceID, 6)
 					require.NoError(t, err)
 
-					err = providercluster.WaitForClusterRequestID(ctx, client, req.ID)
+					err = client.AwaitClusterRequest(ctx, req.ID)
 					require.NoError(t, err)
 				},
 				RefreshState: true,

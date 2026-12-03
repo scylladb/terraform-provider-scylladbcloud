@@ -902,7 +902,7 @@ func ResourceCluster() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"status": {
-				Description: "The cluster status.",
+				Description: "The cluster status from the API, for example `ACTIVE`. The provider sets two values itself: `DELETED` when the cluster was deleted outside Terraform, and `CREATE_FAILED` when the create request of the cluster failed. Destroy or replace a cluster with status `CREATE_FAILED`.",
 				Computed:    true,
 				Type:        schema.TypeString,
 			},
@@ -1139,33 +1139,40 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 		return createErrorDiags(ctx, scyllaClient, clusterCreateRequest.ClusterName, err)
 	}
 
-	if err := WaitForClusterRequestID(ctx, scyllaClient, cr.ID); err != nil {
-		return diag.Errorf("failed to wait for request %d creating cluster %d: %s", cr.ID, cr.ClusterID, err)
+	// Save the ID before the wait. If a later step fails, Terraform keeps the
+	// cluster in state as tainted, and the next apply replaces it.
+	d.SetId(strconv.FormatInt(cr.ClusterID, 10))
+	_ = d.Set("request_id", cr.ID)
+
+	// fail keeps the warnings so far, such as the encryption fallback.
+	fail := func(format string, a ...any) diag.Diagnostics {
+		return append(warns, diag.Errorf(format, a...)...)
+	}
+
+	if err := scyllaClient.AwaitClusterRequest(ctx, cr.ID); err != nil {
+		return fail("failed to wait for request %d creating cluster %d: %s", cr.ID, cr.ClusterID, err)
 	}
 
 	cluster, err := scyllaClient.GetCluster(ctx, cr.ClusterID)
 	if err != nil {
-		return diag.Errorf("failed to read cluster %d: %s", cr.ClusterID, err)
+		return fail("failed to read cluster %d: %s", cr.ClusterID, err)
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return diag.Errorf("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
+		return fail("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
 	}
 
 	instance, err := standardInstance(cluster, instances, cloudProvider)
 	if err != nil {
-		return diag.FromErr(err)
+		return fail("%s", err)
 	}
 	caCert, certWarns := fetchCACertificate(ctx, scyllaClient, cluster.ID, "")
 	warns = append(warns, certWarns...)
 
 	err = setClusterKVs(d, cluster, cloudProvider.CloudProvider.Name, instance, caCert, instances, cloudProvider)
 	if err != nil {
-		return diag.Errorf("failed to set cluster values for cluster %d: %s", cluster.ID, err)
+		return fail("failed to set cluster values for cluster %d: %s", cluster.ID, err)
 	}
-
-	d.SetId(strconv.Itoa(int(cr.ClusterID)))
-	_ = d.Set("request_id", cr.ID)
 
 	return warns
 }
@@ -1194,9 +1201,13 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 	}
 	_ = d.Set("request_id", reqs[0].ID)
 
-	if reqs[0].Status != "COMPLETED" {
-		if err := WaitForClusterRequestID(ctx, scyllaClient, reqs[0].ID); err != nil {
+	if !reqs[0].Completed() {
+		r, err := scyllaClient.WaitClusterRequestEnd(ctx, reqs[0].ID)
+		if err != nil {
 			return diag.Errorf("failed to wait for cluster request %d: %s", reqs[0].ID, err)
+		}
+		if r.Failed() {
+			return failedCreateDiags(ctx, scyllaClient, d, r)
 		}
 	}
 
@@ -1275,6 +1286,52 @@ func alternatorIsolationWarning(cluster *model.Cluster) diag.Diagnostics {
 // node. The API then reports instance ID 0, so the instance is unknown.
 func noActiveNodeDiag(clusterID int64) diag.Diagnostics {
 	return diag.Errorf("cluster %d has no ACTIVE node, so its node_type is unknown: try again when it has ACTIVE nodes", clusterID)
+}
+
+// failedCreateStatus is the status Read stores for a cluster whose create
+// request failed.
+const failedCreateStatus = "CREATE_FAILED"
+
+// failedCreateDiags keeps a cluster whose create request failed in state
+// without an error, so that plan and destroy still work.
+func failedCreateDiags(ctx context.Context, c *scylla.Client, d *schema.ResourceData, r model.ClusterRequest) diag.Diagnostics {
+	_ = d.Set("status", failedCreateStatus)
+	diags := diag.Diagnostics{{
+		Severity: diag.Warning,
+		Summary:  fmt.Sprintf("The create request of cluster %d failed", r.ClusterID),
+		Detail: fmt.Sprintf("Cluster request ID %d failed (%s at %d%%): %s\n\n"+
+			"Destroy or replace this cluster.",
+			r.ID, r.RequestType, r.ProgressPercent, r.ProgressDescription),
+	}}
+	// Delete needs the name. An imported cluster has no name in state yet.
+	// Without it, a later destroy fails, so the refresh fails now.
+	if d.Get("name").(string) == "" {
+		if err := setFailedClusterName(ctx, c, d, r.ClusterID); err != nil {
+			return append(diags, diag.Errorf("failed to read the name of cluster %d: %s", r.ClusterID, err)...)
+		}
+	}
+	return diags
+}
+
+// setFailedClusterName sets the name of a cluster whose create failed, from
+// the cluster list. The cluster may have no datacenter, so GetCluster cannot
+// read it.
+func setFailedClusterName(ctx context.Context, c *scylla.Client, d *schema.ResourceData, clusterID int64) error {
+	clusters, unreadable, err := c.ListClusters(ctx)
+	if err != nil {
+		return err
+	}
+	for _, cl := range clusters {
+		if cl.ID == clusterID {
+			_ = d.Set("name", cl.ClusterName)
+			return nil
+		}
+	}
+	tflog.Warn(ctx, "failed cluster not found in the cluster list", map[string]interface{}{
+		"cluster_id":          clusterID,
+		"unreadable_clusters": unreadable,
+	})
+	return nil
 }
 
 // fetchCACertificate retrieves the cluster's CA certificate. Clusters without
@@ -1507,7 +1564,7 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 	}
 
 	// Resize will fail if there is any ongoing cluster request.
-	if err := WaitForNoInProgressRequests(ctx, scyllaClient, cluster.ID); err != nil {
+	if err := scyllaClient.AwaitNoInProgressRequests(ctx, cluster.ID); err != nil {
 		return keepMinNodes(diag.Errorf("failed waiting for no in-progress cluster requests for cluster %d: %s", cluster.ID, err))
 	}
 
@@ -1561,7 +1618,7 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 		return diag.Errorf("error resizing cluster: %s", err)
 	}
 
-	if err := WaitForClusterRequestID(ctx, scyllaClient, resizeRequest.ID); err != nil {
+	if err := scyllaClient.AwaitClusterRequest(ctx, resizeRequest.ID); err != nil {
 		return diag.Errorf(
 			"failed waiting for the cluster resize with ID %d for the cluster %d: %s",
 			resizeRequest.ID, cluster.ID, err,
@@ -1630,7 +1687,7 @@ func resourceClusterUpdateScaling(ctx context.Context, d *schema.ResourceData, s
 		return diag.Errorf("failed to update cluster scaling: missing cluster request ID in response")
 	}
 
-	if err := WaitForClusterRequestID(ctx, scyllaClient, request.ID); err != nil {
+	if err := scyllaClient.AwaitClusterRequest(ctx, request.ID); err != nil {
 		return diag.Errorf("failed waiting for scaling update request %d for cluster %d: %s", request.ID, cluster.ID, err)
 	}
 
@@ -1668,16 +1725,6 @@ func resourceClusterDelete(ctx context.Context, d *schema.ResourceData, meta int
 	}
 
 	return nil
-}
-
-// WaitForClusterRequestID returns only after the cluster request is completed or failed.
-func WaitForClusterRequestID(ctx context.Context, c *scylla.Client, requestID int64) error {
-	return c.AwaitClusterRequest(ctx, requestID)
-}
-
-// WaitForNoInProgressRequests waits until there are no requests in progress.
-func WaitForNoInProgressRequests(ctx context.Context, c *scylla.Client, clusterID int64) error {
-	return c.AwaitNoInProgressRequests(ctx, clusterID)
 }
 
 func parseClusterID(d *schema.ResourceData) (int64, diag.Diagnostics) {
