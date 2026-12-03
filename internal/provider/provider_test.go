@@ -54,19 +54,30 @@ var (
 	testAccClusterProvider19Dir  = config.StaticDirectory("testdata/cluster_provider_1_9")
 )
 
+// testAccClusterNameVars returns the variables that each cluster
+// configuration in testdata needs: the name, and a CIDR block that no other
+// test cluster uses.
+func testAccClusterNameVars(name string) config.Variables {
+	return config.Variables{
+		"name":       config.StringVariable(name),
+		"cidr_block": config.StringVariable(acctest.ClusterCIDR(name)),
+	}
+}
+
 // testAccAWSClusterVars returns the variables of testAccClusterDir for the
 // usual AWS cluster: 3 i3.large nodes, no backups and no encryption at rest.
 // A test changes a copy to set other values.
 func testAccAWSClusterVars(name string) config.Variables {
-	return config.Variables{
-		"name":                  config.StringVariable(name),
+	v := testAccClusterNameVars(name)
+	maps.Copy(v, config.Variables{
 		"cloud":                 config.StringVariable("AWS"),
 		"region":                config.StringVariable("us-east-1"),
 		"node_type":             config.StringVariable("i3.large"),
 		"min_nodes":             config.IntegerVariable(3),
 		"backup_retention_days": config.IntegerVariable(0),
 		"encryption_at_rest":    testAccEncryptionEnabled(false),
-	}
+	})
+	return v
 }
 
 // testAccGCPClusterVars is testAccAWSClusterVars for GCP.
@@ -93,7 +104,10 @@ func testAccEncryptionKey(keyID string) config.Variable {
 // much as it can on its one cluster: an allowlist rule, the cql_auth data
 // source, and the import of the cluster and the rule. The framework checks
 // that the plan after the apply is empty. With the variables of
-// acctest.AWSPeerVPC set, it also creates and imports a VPC peering.
+// acctest.AWSPeerVPC set, it also creates and imports a VPC peering. With
+// the variables of acctest.AWSTransitGateway set, it also creates and
+// imports a cluster connection. The last step removes these resources and
+// checks in the API that they are gone, while the cluster stays.
 func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	resourceName := acctest.RandomName("basic-aws")
 	vars := testAccAWSClusterVars(resourceName)
@@ -106,39 +120,88 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	vars["allowlist_cidr"] = config.StringVariable("192.0.2.0/24")
 	vars["read_cql_auth"] = config.BoolVariable(true)
 
+	const (
+		ruleAddr = "scylladbcloud_allowlist_rule.test[0]"
+		peerAddr = "scylladbcloud_vpc_peering.test[0]"
+		connAddr = "scylladbcloud_cluster_connection.test[0]"
+	)
 	var (
-		peerChecks []statecheck.StateCheck
-		peerSteps  []resource.TestStep
+		cluster                              model.Cluster
+		clusterID, ruleID, peeringID, connID int64
+
+		networkChecks []statecheck.StateCheck
+		networkSteps  []resource.TestStep
+		storeIDs      = []resource.TestCheckFunc{
+			testAccStoreID("scylladbcloud_cluster.test", "cluster_id", &clusterID),
+			testAccStoreID(ruleAddr, "rule_id", &ruleID),
+		}
+		deletedChecks = []resource.TestCheckFunc{
+			acctest.CheckAllowlistRuleDeleted(t, &clusterID, &ruleID),
+		}
 	)
 	if vpcID, accountID, cidr, ok := acctest.AWSPeerVPC(); ok {
+		acctest.RequireOutsideClusterCIDRs(t, "TEST_SCYLLADB_CLOUD_PEER_CIDR", cidr)
 		vars["peer"] = config.ObjectVariable(map[string]config.Variable{
 			"vpc_id":     config.StringVariable(vpcID),
 			"account_id": config.StringVariable(accountID),
 			"cidr":       config.StringVariable(cidr),
 		})
-		peerChecks = []statecheck.StateCheck{
+		networkChecks = append(networkChecks,
 			statecheck.ExpectKnownValue(
-				"scylladbcloud_vpc_peering.test[0]",
+				peerAddr,
 				tfjsonpath.New("peer_vpc_id"),
 				knownvalue.StringExact(vpcID),
 			),
 			statecheck.ExpectKnownValue(
-				"scylladbcloud_vpc_peering.test[0]",
+				peerAddr,
 				tfjsonpath.New("connection_id"),
 				knownvalue.StringRegexp(regexp.MustCompile(`^pcx-`)),
 			),
 			statecheck.CompareValuePairs(
-				"scylladbcloud_vpc_peering.test[0]", tfjsonpath.New("cluster_id"),
+				peerAddr, tfjsonpath.New("cluster_id"),
 				"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
 				compare.ValuesSame(),
 			),
-		}
-		peerSteps = []resource.TestStep{
-			testAccImportStep(testAccClusterDir, vars, "scylladbcloud_vpc_peering.test[0]"),
-		}
+		)
+		networkSteps = append(networkSteps, testAccImportStep(testAccClusterDir, vars, peerAddr))
+		storeIDs = append(storeIDs, testAccStoreID(peerAddr, "vpc_peering_id", &peeringID))
+		deletedChecks = append(deletedChecks, acctest.CheckVPCPeeringDeleted(t, &clusterID, &peeringID))
+	}
+	if tgwID, ramARN, cidr, ok := acctest.AWSTransitGateway(); ok {
+		acctest.RequireOutsideClusterCIDRs(t, "TEST_SCYLLADB_CLOUD_TGW_CIDR", cidr)
+		vars["tgw"] = config.ObjectVariable(map[string]config.Variable{
+			"id":      config.StringVariable(tgwID),
+			"ram_arn": config.StringVariable(ramARN),
+			"cidr":    config.StringVariable(cidr),
+		})
+		networkChecks = append(networkChecks,
+			statecheck.ExpectKnownValue(
+				connAddr,
+				tfjsonpath.New("status"),
+				knownvalue.StringExact("ACTIVE"),
+			),
+			statecheck.ExpectKnownValue(
+				connAddr,
+				tfjsonpath.New("external_id"),
+				knownvalue.StringRegexp(regexp.MustCompile(`^tgw-attach-`)),
+			),
+			statecheck.CompareValuePairs(
+				connAddr, tfjsonpath.New("cluster_id"),
+				"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
+				compare.ValuesSame(),
+			),
+		)
+		networkSteps = append(networkSteps, testAccImportStep(testAccClusterDir, vars, connAddr))
+		storeIDs = append(storeIDs, testAccStoreID(connAddr, "id", &connID))
+		deletedChecks = append(deletedChecks, acctest.CheckConnectionDeleted(t, &clusterID, &connID))
 	}
 
-	var cluster model.Cluster
+	// Without the variables of the optional resources, the configuration
+	// has only the cluster.
+	clusterOnly := maps.Clone(vars)
+	for _, k := range []string{"allowlist_cidr", "read_cql_auth", "peer", "tgw"} {
+		delete(clusterOnly, k)
+	}
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
@@ -196,17 +259,17 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						knownvalue.StringExact(""),
 					),
 					statecheck.CompareValuePairs(
-						"scylladbcloud_allowlist_rule.test[0]", tfjsonpath.New("cluster_id"),
+						ruleAddr, tfjsonpath.New("cluster_id"),
 						"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
 						compare.ValuesSame(),
 					),
 					statecheck.ExpectKnownValue(
-						"scylladbcloud_allowlist_rule.test[0]",
+						ruleAddr,
 						tfjsonpath.New("cidr_block"),
 						knownvalue.StringExact("192.0.2.0/24"),
 					),
 					statecheck.ExpectKnownValue(
-						"scylladbcloud_allowlist_rule.test[0]",
+						ruleAddr,
 						tfjsonpath.New("rule_id"),
 						knownvalue.NotNull(),
 					),
@@ -225,8 +288,8 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						tfjsonpath.New("seeds"),
 						knownvalue.StringRegexp(regexp.MustCompile(`.`)),
 					),
-				}, peerChecks...),
-				Check: resource.ComposeTestCheckFunc(
+				}, networkChecks...),
+				Check: resource.ComposeTestCheckFunc(append([]resource.TestCheckFunc{
 					acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
 					func(s *terraform.State) error {
 						if cluster.ScyllaVersion == nil {
@@ -238,14 +301,26 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						}
 						return nil
 					},
-				),
+				}, storeIDs...)...),
 			},
 		},
 			testAccClusterImportSteps(testAccClusterDir, vars),
 			[]resource.TestStep{
-				testAccImportStep(testAccClusterDir, vars, "scylladbcloud_allowlist_rule.test[0]"),
+				testAccImportStep(testAccClusterDir, vars, ruleAddr),
 			},
-			peerSteps,
+			networkSteps,
+			[]resource.TestStep{
+				{
+					ConfigDirectory: testAccClusterDir,
+					ConfigVariables: clusterOnly,
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionNoop),
+						},
+					},
+					Check: resource.ComposeAggregateTestCheckFunc(deletedChecks...),
+				},
+			},
 		),
 	})
 }
@@ -287,16 +362,34 @@ func testAccClusterImportSteps(dir config.TestStepConfigFunc, vars config.Variab
 // except for the attributes in ignore.
 func testAccImportStep(dir config.TestStepConfigFunc, vars config.Variables, addr string, ignore ...string) resource.TestStep {
 	return resource.TestStep{
-		ConfigDirectory: dir,
-		ConfigVariables: vars,
-		ResourceName:    addr,
-		// The state has a resource with a count index at "name.0", not at
-		// "name[0]", so the ID must come from there.
-		ImportStateIdFunc:       testAccResourceID(strings.NewReplacer("[", ".", "]", "").Replace(addr)),
+		ConfigDirectory:         dir,
+		ConfigVariables:         vars,
+		ResourceName:            addr,
+		ImportStateIdFunc:       testAccResourceID(testAccStateKey(addr)),
 		ImportState:             true,
 		ImportStateVerify:       true,
 		ImportStateVerifyIgnore: ignore,
 	}
+}
+
+// testAccStateKey returns the key of the resource at addr in a
+// *terraform.State. The state keeps a resource with a count index at
+// "name.0", not at "name[0]".
+func testAccStateKey(addr string) string {
+	return strings.NewReplacer("[", ".", "]", "").Replace(addr)
+}
+
+// testAccStoreID returns a check that stores the integer attribute attr of
+// the resource at addr in id, for a check in a later step.
+func testAccStoreID(addr, attr string, id *int64) resource.TestCheckFunc {
+	return resource.TestCheckResourceAttrWith(testAccStateKey(addr), attr, func(v string) error {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: %s is not an ID: %w", addr, attr, err)
+		}
+		*id = n
+		return nil
+	})
 }
 
 // testAccExpectOnlyChanged is a plan check. It fails if the plan for the
@@ -358,6 +451,7 @@ func TestAccScyllaDBCloudVPCPeering_awsPeerRegion(t *testing.T) {
 	if !ok {
 		t.Skip("the TEST_SCYLLADB_CLOUD_REGION_PEER_* variables are not set")
 	}
+	acctest.RequireOutsideClusterCIDRs(t, "TEST_SCYLLADB_CLOUD_REGION_PEER_CIDR", cidr)
 	region = strings.ToLower(region)
 
 	const addr = "scylladbcloud_vpc_peering.test[0]"
@@ -410,13 +504,13 @@ func TestAccScyllaDBCloudVPCPeering_awsPeerRegion(t *testing.T) {
 func TestAccScyllaDBCloudCluster_xcloudAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
 	resourceName := acctest.RandomName("xcloud-aws")
-	vars := config.Variables{"name": config.StringVariable(resourceName)}
-	updated := config.Variables{
-		"name":               config.StringVariable(resourceName),
+	vars := testAccClusterNameVars(resourceName)
+	updated := maps.Clone(vars)
+	maps.Copy(updated, config.Variables{
 		"min_gb":             config.IntegerVariable(400),
 		"target_utilization": config.FloatVariable(0.8),
 		"vcpu_min":           config.IntegerVariable(7),
-	}
+	})
 	policyPath := tfjsonpath.New("scaling").AtSliceIndex(0)
 
 	var cluster model.Cluster
@@ -1027,7 +1121,7 @@ func TestAccScyllaDBCloudCluster_encryptionAtRestNoDiffOnUpgrade(t *testing.T) {
 			{
 				// The configuration pins provider 1.12.
 				ConfigDirectory: testAccClusterProvider112Dir,
-				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
+				ConfigVariables: testAccClusterNameVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					clusterIDCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
@@ -1080,7 +1174,7 @@ func TestAccScyllaDBCloudCluster_migrationV1ToV2(t *testing.T) {
 				// The configuration pins provider 1.9, the last release with
 				// the v1 schema.
 				ConfigDirectory: testAccClusterProvider19Dir,
-				ConfigVariables: config.Variables{"name": config.StringVariable(resourceName)},
+				ConfigVariables: testAccClusterNameVars(resourceName),
 				ConfigStateChecks: []statecheck.StateCheck{
 					nodeCountCompare.AddStateValue(
 						"scylladbcloud_cluster.test",
