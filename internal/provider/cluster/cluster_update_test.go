@@ -313,6 +313,7 @@ func newTestClient(t *testing.T, srv *httptest.Server) *scylla.Client {
 
 	client.HTTPClient = srv.Client()
 	client.Retry = retrier.New(nil, nil)
+	client.RetryOnce = retrier.New(nil, nil)
 	client.PollInterval = 5 * time.Millisecond
 	client.AccountID = 7
 
