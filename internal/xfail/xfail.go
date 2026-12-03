@@ -68,7 +68,8 @@ func (x *T) Skipped() bool {
 // the caller removes the mark. A skip in test skips t.
 //
 // test runs in its own goroutine, so that Fatal stops only test. It must use
-// the *T that it gets, not t.
+// the *T that it gets, not t. Setup that is not part of the bug can use t.T,
+// so that a setup failure fails t and is not taken as the expected failure.
 func Run(t *testing.T, ticket string, test func(t *T)) {
 	t.Helper()
 	x := &T{T: t}

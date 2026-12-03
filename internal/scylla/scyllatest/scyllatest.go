@@ -3,6 +3,8 @@
 package scyllatest
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -73,7 +75,15 @@ func (s *Server) Reply(method, path string, data any) {
 	})
 }
 
-// Fail answers method and path with an API error code, such as "040105".
+// Error answers method and path with an API error code, such as "040001",
+// and HTTP status 200. The public API answers every error of the backend
+// this way.
+func (s *Server) Error(method, path, code string) {
+	s.Fail(method, path, http.StatusOK, code)
+}
+
+// Fail answers method and path with status and an API error code. Use it
+// for an answer of a gateway, which can have other statuses.
 func (s *Server) Fail(method, path string, status int, code string) {
 	s.Handle(method, path, func(*http.Request, []byte) Response {
 		return Response{Status: status, Error: code}
@@ -114,11 +124,27 @@ func (s *Server) CallsTo(method, path string) []Call {
 	return out
 }
 
+// Body decodes the JSON body of c.
+func Body[T any](t testing.TB, c Call) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(c.Body, &v); err != nil {
+		t.Fatalf("scyllatest: decode the body of %s %s: %v", c.Method, c.Path, err)
+	}
+	return v
+}
+
 // Client returns a client for this server that skips metadata loading, does
 // not retry and polls cluster requests every few milliseconds.
 func (s *Server) Client(t testing.TB) *scylla.Client {
 	t.Helper()
-	c, err := scylla.NewClient(s.URL, "test-token", "scyllatest", "", false)
+	return s.ClientWithToken(t, "test-token")
+}
+
+// ClientWithToken is Client with the API token token.
+func (s *Server) ClientWithToken(t testing.TB, token string) *scylla.Client {
+	t.Helper()
+	c, err := scylla.NewClient(s.URL, token, "scyllatest", "", false)
 	if err != nil {
 		t.Fatalf("scylla.NewClient: %v", err)
 	}
@@ -130,6 +156,34 @@ func (s *Server) Client(t testing.TB) *scylla.Client {
 	c.PollInterval = 5 * time.Millisecond
 	return c
 }
+
+// CancelOnResponse makes c call cancel after each response of the API, not
+// of c.V2. It reads the body before cancel, so that cancel cannot stop the
+// read. A test uses it to stop a wait at a known point, without a timer.
+func CancelOnResponse(c *scylla.Client, cancel context.CancelFunc) {
+	next := c.HTTPClient.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	c.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := next.RoundTrip(r)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		cancel()
+		return resp, nil
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)

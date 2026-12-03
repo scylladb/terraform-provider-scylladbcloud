@@ -239,6 +239,40 @@ func TestResourceVPCPeeringCreate(t *testing.T) {
 	}
 }
 
+func TestResourceVPCPeeringCreateAPIError(t *testing.T) {
+	t.Parallel()
+
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /account/7/cluster/42/dcs":
+			_, _ = fmt.Fprintf(w, `{"data":{"dataCenters":[{"id":5,"Name":"DC1","CloudProviderID":%d}]}}`, testCloudAWS)
+		case "POST /account/7/cluster/42/network/vpc/peer":
+			posts.Add(1)
+			_, _ = w.Write([]byte(`{"error":"UNKNOWN_ERROR"}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	d := schema.TestResourceDataRaw(t, ResourceVPCPeering().Schema, map[string]any{
+		"cluster_id":       42,
+		"datacenter":       "DC1",
+		"peer_vpc_id":      "vpc-1",
+		"peer_region":      "us-east-1",
+		"peer_account_id":  "123",
+		"peer_cidr_blocks": []any{"192.168.0.0/16"},
+	})
+
+	diags := resourceVPCPeeringCreate(context.Background(), d, newTestClient(t, srv))
+
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Summary, "error creating vpc peering")
+	require.Empty(t, d.Id())
+	require.Equal(t, int32(1), posts.Load())
+}
+
 func TestResourceVPCPeeringRead(t *testing.T) {
 	t.Parallel()
 

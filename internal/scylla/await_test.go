@@ -82,16 +82,17 @@ func TestAwaitClusterRequestTimeout(t *testing.T) {
 	srv.Sequence(http.MethodGet, requestPath, scyllatest.Response{Data: model.ClusterRequest{
 		ID: 7, Status: "IN_PROGRESS", RequestType: "CREATE_CLUSTER", ProgressPercent: 85,
 	}})
-	// The interval is longer than the deadline, so the deadline always ends
-	// the wait between two checks.
+	// The context ends after the first check, while the wait waits an hour
+	// for the next one.
 	c := srv.Client(t)
 	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	scyllatest.CancelOnResponse(c, cancel)
+
 	err := c.AwaitClusterRequest(ctx, 7)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.EqualError(t, err, "cluster request ID 7 is still IN_PROGRESS (CREATE_CLUSTER at 85%): context deadline exceeded")
+	require.ErrorIs(t, err, context.Canceled)
+	require.EqualError(t, err, "cluster request ID 7 is still IN_PROGRESS (CREATE_CLUSTER at 85%): context canceled")
 }
 
 func TestAwaitNoInProgressRequests(t *testing.T) {
@@ -130,12 +131,13 @@ func TestAwaitNoInProgressRequests(t *testing.T) {
 		}})
 		c := srv.Client(t)
 		c.PollInterval = time.Hour
-
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		scyllatest.CancelOnResponse(c, cancel)
+
 		err := c.AwaitNoInProgressRequests(ctx, 3)
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.EqualError(t, err, "cluster ID 3 still has request ID 9 in progress (RESIZE_CLUSTER at 50%): context deadline exceeded")
+		require.ErrorIs(t, err, context.Canceled)
+		require.EqualError(t, err, "cluster ID 3 still has request ID 9 in progress (RESIZE_CLUSTER at 50%): context canceled")
 	})
 }
 
