@@ -114,26 +114,63 @@ that changes only tests, CI or internal code needs no entry. Add the
 Dependabot PRs are skipped.
 
 Put the entry in `.changelog/<PR number>.txt`. Open the PR first to get
-the number. Each entry is a fenced block. The type of the block is one of:
+the number. Each entry is a fenced block of the form
+`` ```release-note:<type> ``. One file can have more than one block. Use
+one block for each change. Select the type from this table:
 
-- `release-note:breaking-change`
-- `release-note:new-resource`
-- `release-note:new-data-source`
-- `release-note:feature`
-- `release-note:enhancement`
-- `release-note:bug`
-- `release-note:note`
+| Type | Use it when | Text starts with |
+|---|---|---|
+| `breaking-change` | A configuration that worked fails, or a plan replaces resources | Any word |
+| `new-resource` | The PR adds a resource | Only the name, for example `scylladbcloud_cluster` |
+| `new-data-source` | The PR adds a data source | Only the name |
+| `feature` | A new capability | `Add` |
+| `enhancement` | A new field, a new check or better output of an existing resource | `Add`, `Show`, `Support` or `Validate` |
+| `bug` | The behaviour was wrong | `Fix` |
+| `note` | A deprecation, a supported version or other information | Any word |
 
-Start the text with the resource or data source name, then a colon. Write
-for the user: say what changed and what the user must do. Example:
+Release notes must be short, so that users read them. The text of each
+block has these rules:
+
+- It is one line and one sentence, without a period at the end.
+- It starts with `provider:`, `resource/scylladbcloud_<name>:` or
+  `data-source/scylladbcloud_<name>:`. The name must have a page in
+  `docs/`.
+- The text after the prefix has at most 100 characters.
+- It says what changed for the user. It does not say why or how. The
+  release notes link to the PR, so put the details in the PR description
+  or in the docs.
+
+Good entries:
+
+````markdown
+```release-note:bug
+resource/scylladbcloud_cluster: Fix a replace of a CQL cluster after import
+```
+
+```release-note:enhancement
+resource/scylladbcloud_cluster: Add `replication_factor` for new Standard and X Cloud clusters
+```
+````
+
+Bad entries:
 
 ````markdown
 ```release-note:bug
 resource/scylladbcloud_cluster: Importing a CQL cluster no longer causes a replace on the next plan
 ```
+
+```release-note:enhancement
+resource/scylladbcloud_cluster: Add `replication_factor`. It defaults to 3, and a change replaces the cluster
+```
 ````
 
-One file can have more than one block.
+The first bad entry does not start with `Fix`. The second has two
+sentences. CI runs `scripts/changelog-check.sh` on the entry of the PR.
+Run it before you push:
+
+```sh
+scripts/changelog-check.sh .changelog/<PR number>.txt
+```
 
 ## Generated-only resources
 
