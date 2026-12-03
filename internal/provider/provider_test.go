@@ -54,6 +54,10 @@ var (
 	testAccClusterProvider19Dir  = config.StaticDirectory("testdata/cluster_provider_1_9")
 )
 
+// testAccScyllaVersion is the Scylla version of the test clusters that set
+// one. The test environment must offer it for new clusters.
+const testAccScyllaVersion = "2026.1.1"
+
 // testAccClusterNameVars returns the variables that each cluster
 // configuration in testdata needs: the name, and a CIDR block that no other
 // test cluster uses.
@@ -129,7 +133,7 @@ func testAccTGWVar(tgwID, ramARN, cidr string) config.Variable {
 func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	resourceName := acctest.RandomName("basic-aws")
 	vars := testAccAWSClusterVars(resourceName)
-	vars["scylla_version"] = config.StringVariable("2026.1.1")
+	vars["scylla_version"] = config.StringVariable(testAccScyllaVersion)
 	vars["availability_zone_ids"] = config.SetVariable(
 		config.StringVariable("use1-az2"),
 		config.StringVariable("use1-az4"),
@@ -245,7 +249,7 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
 						tfjsonpath.New("scylla_version"),
-						knownvalue.StringExact("2026.1.1"),
+						knownvalue.StringExact(testAccScyllaVersion),
 					),
 					statecheck.ExpectKnownValue(
 						"scylladbcloud_cluster.test",
@@ -305,9 +309,9 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						if cluster.ScyllaVersion == nil {
 							return fmt.Errorf("cluster ScyllaVersion is nil")
 						}
-						if cluster.ScyllaVersion.Version != "2026.1.1" {
+						if cluster.ScyllaVersion.Version != testAccScyllaVersion {
 							return fmt.Errorf("expected scylla_version %q, got %q",
-								"2026.1.1", cluster.ScyllaVersion.Version)
+								testAccScyllaVersion, cluster.ScyllaVersion.Version)
 						}
 						return nil
 					},

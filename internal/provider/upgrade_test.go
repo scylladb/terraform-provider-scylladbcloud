@@ -70,7 +70,7 @@ func testAccUpgradeSteps(lastDir, dir config.TestStepConfigFunc, vars config.Var
 func TestAccScyllaDBCloudCluster_upgradeAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
 	vars := testAccAWSClusterVars(acctest.RandomName("upgrade-aws"))
-	vars["scylla_version"] = config.StringVariable("2026.1.1")
+	vars["scylla_version"] = config.StringVariable(testAccScyllaVersion)
 	vars["availability_zone_ids"] = config.SetVariable(
 		config.StringVariable("use1-az2"),
 		config.StringVariable("use1-az4"),
