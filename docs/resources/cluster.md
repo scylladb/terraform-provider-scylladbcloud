@@ -18,7 +18,7 @@ resource "scylladbcloud_cluster" "example" {
 	cloud      = "AWS"
 	region     = "us-east-1"
 	min_nodes  = 3
-	node_type  = "i3.xlarge"
+	node_type  = "i4i.xlarge"
 	cidr_block = "172.31.0.0/16"
 
 	enable_vpc_peering = true

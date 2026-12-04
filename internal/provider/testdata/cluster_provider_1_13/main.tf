@@ -30,7 +30,7 @@ resource "scylladbcloud_cluster" "test" {
   name                  = var.name
   cloud                 = "AWS"
   region                = "us-east-1"
-  node_type             = "i3.large"
+  node_type             = "i4i.large"
   min_nodes             = 3
   cidr_block            = var.cidr_block
   enable_dns            = true
