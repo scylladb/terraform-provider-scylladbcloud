@@ -52,7 +52,7 @@ resource "scylladbcloud_cluster" "standard" {
   name       = "my-standard-cluster"
   cloud      = "AWS"
   region     = "us-east-1"
-  node_type  = "i3.large"
+  node_type  = "i4i.large"
   min_nodes  = 3
   cidr_block = "10.0.1.0/24"
 
