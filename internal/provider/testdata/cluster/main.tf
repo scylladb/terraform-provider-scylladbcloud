@@ -1,5 +1,7 @@
 # The cluster for most acceptance tests. Each test sets the variables that it
 # needs. A variable that is null leaves its argument out of the configuration.
+# testdata/cluster_last_release has a copy of this file. Keep the two the
+# same.
 
 variable "name" {
   type = string
