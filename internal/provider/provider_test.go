@@ -65,14 +65,14 @@ func testAccClusterNameVars(name string) config.Variables {
 }
 
 // testAccAWSClusterVars returns the variables of testAccClusterDir for the
-// usual AWS cluster: 3 i3.large nodes, no backups and no encryption at rest.
+// usual AWS cluster: 3 i4i.large nodes, no backups and no encryption at rest.
 // A test changes a copy to set other values.
 func testAccAWSClusterVars(name string) config.Variables {
 	v := testAccClusterNameVars(name)
 	maps.Copy(v, config.Variables{
 		"cloud":                 config.StringVariable("AWS"),
 		"region":                config.StringVariable("us-east-1"),
-		"node_type":             config.StringVariable("i3.large"),
+		"node_type":             config.StringVariable("i4i.large"),
 		"min_nodes":             config.IntegerVariable(3),
 		"backup_retention_days": config.IntegerVariable(0),
 		"encryption_at_rest":    testAccEncryptionEnabled(false),
