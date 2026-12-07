@@ -40,12 +40,12 @@ output "scylladbcloud_cluster_connection_id" {
 - `cluster_id` (Number) Cluster ID
 - `data` (Map of String) Connection Data
 - `datacenter` (String) Cluster datacenter name
-- `type` (String) Connection Type
+- `type` (String) Connection Type. Changing it replaces the connection. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.
 
 ### Optional
 
 - `name` (String) Cluster Connection Name
-- `status` (String) The connection status: `ACTIVE` or `INACTIVE`. A connection with `INACTIVE` is created as active and then turned off. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` connections are always `ACTIVE`.
+- `status` (String) The connection status: `ACTIVE` or `INACTIVE`. A connection with `INACTIVE` is created as active and then turned off.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only

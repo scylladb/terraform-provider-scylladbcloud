@@ -1,0 +1,3 @@
+```release-note:enhancement
+resource/scylladbcloud_cluster_connection: Validate that `type` is not `AWS_PRIVATE_LINK` or `GCP_PRIVATE_SERVICE_CONNECT`
+```
