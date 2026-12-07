@@ -1,0 +1,171 @@
+package cluster
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+)
+
+// clusterConfig is the configuration of a cluster: ResourceData in the create.
+type clusterConfig interface {
+	Get(key string) any
+	GetOk(key string) (any, bool)
+}
+
+// cloudData is the cloud data that a cluster configuration selects.
+type cloudData struct {
+	provider  *scylla.CloudProvider
+	region    *model.CloudProviderRegion
+	instances []model.CloudProviderInstance
+	instance  *model.CloudProviderInstance // node_type, nil with scaling
+	scaling   *model.Scaling
+	versionID int64
+	zones     []string
+}
+
+// resolveCloudData finds the cloud data of the cluster configuration d in
+// the deployment metadata and the API. It fails for a value that ScyllaDB
+// Cloud does not have.
+func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*cloudData, error) {
+	var (
+		cd  = &cloudData{versionID: c.Meta.ScyllaVersions.DefaultScyllaVersionID}
+		err error
+	)
+
+	if version, ok := d.GetOk("scylla_version"); ok {
+		v, err := lookupVersion(c.Meta, version.(string))
+		if err != nil {
+			return nil, err
+		}
+		cd.versionID = v.ID
+	}
+
+	if cd.provider, err = lookupCloud(c.Meta, d.Get("cloud").(string)); err != nil {
+		return nil, err
+	}
+	region := d.Get("region").(string)
+	if cd.region, err = lookupRegion(cd.provider, region); err != nil {
+		return nil, err
+	}
+	cd.instances, err = c.ListCloudProviderInstancesPerRegion(ctx, cd.provider.CloudProvider.ID, cd.region.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list cloud provider instances for region %q: %w", region, err)
+	}
+
+	if cd.scaling, err = expandScaling(d.Get("scaling"), region, cd.instances, cd.provider); err != nil {
+		return nil, err
+	}
+	nodeType, nodeTypeOK := d.GetOk("node_type")
+	diskSize, diskSizeOK := d.GetOk("node_disk_size")
+	if cd.scaling == nil {
+		cd.instance, err = lookupNodeType(cd.provider, cd.instances, cd.region.ExternalID, nodeType.(string), diskSize.(int))
+		if err != nil {
+			return nil, err
+		}
+	} else if nodeTypeOK || diskSizeOK {
+		return nil, fmt.Errorf(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`)
+	}
+
+	if zones, ok := d.GetOk("availability_zone_ids"); ok {
+		byoaID, _ := d.GetOk("byoa_id")
+		accountID, err := cloudAccountID(ctx, c, cd.provider, int64(byoaID.(int)))
+		if err != nil {
+			return nil, err
+		}
+		cd.zones = sortedStrings(zones.(*schema.Set))
+		if err := validateAvailabilityZoneIDs(ctx, c, accountID, cd.region.ID, cd.zones); err != nil {
+			return nil, err
+		}
+	}
+
+	return cd, nil
+}
+
+func lookupCloud(meta *scylla.Cloudmeta, cloud string) (*scylla.CloudProvider, error) {
+	if p := meta.ProviderByName(cloud); p != nil {
+		return p, nil
+	}
+	return nil, fmt.Errorf(`unrecognized value %q for "cloud" attribute`, cloud)
+}
+
+func lookupRegion(p *scylla.CloudProvider, region string) (*model.CloudProviderRegion, error) {
+	if r := p.RegionByName(region); r != nil {
+		return r, nil
+	}
+	return nil, fmt.Errorf(`unrecognized value %q for "region" attribute`, region)
+}
+
+// lookupNodeType finds the instance of a Standard cluster in the instances of
+// region. A diskSize of 0 matches each disk size.
+func lookupNodeType(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, nodeType string, diskSize int) (*model.CloudProviderInstance, error) {
+	if diskSize != 0 {
+		if i := p.InstanceByNameAndDiskSizeFromInstances(nodeType, diskSize, instances); i != nil {
+			return i, nil
+		}
+		return nil, fmt.Errorf(
+			`unrecognized value combination: %q for "node_type" and %d for "node_disk_size" attributes`,
+			nodeType, diskSize,
+		)
+	}
+	if i := p.InstanceByNameFromInstances(nodeType, instances); i != nil {
+		return i, nil
+	}
+	return nil, fmt.Errorf(`unsupported node_type %q in region %s`, nodeType, region)
+}
+
+func lookupInstanceFamily(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, family string) error {
+	if i := p.InstanceByFamilyNameFromInstances(family, instances); i != nil {
+		return nil
+	}
+	return fmt.Errorf("unsupported scaling instance_family %q in region %s", family, region)
+}
+
+func lookupInstanceType(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, instanceType string) (*model.CloudProviderInstance, error) {
+	if i := p.InstanceByNameFromInstances(instanceType, instances); i != nil {
+		return i, nil
+	}
+	return nil, fmt.Errorf("unsupported scaling instance_type %q in region %s", instanceType, region)
+}
+
+func lookupVersion(meta *scylla.Cloudmeta, version string) (*model.ScyllaVersion, error) {
+	if v := meta.VersionByName(version); v != nil {
+		return v, nil
+	}
+	return nil, fmt.Errorf(`unrecognized value %q for "scylla_version" attribute`, version)
+}
+
+// cloudAccountID returns the cloud account that gets the cluster: the BYOA
+// account byoaID, or the active account of ScyllaDB when byoaID is 0.
+func cloudAccountID(ctx context.Context, c *scylla.Client, p *scylla.CloudProvider, byoaID int64) (int64, error) {
+	if byoaID != 0 {
+		return byoaID, nil
+	}
+
+	accounts, err := c.ListCloudAccounts(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("failed to list cloud accounts: %w", err)
+	}
+
+	ca := model.FindScyllaCloudAccount(accounts, p.CloudProvider.ID)
+	if ca == nil {
+		return 0, fmt.Errorf(
+			"no active Scylla-owned cloud account found for cloud provider %q (ID %d)",
+			p.CloudProvider.Name, p.CloudProvider.ID,
+		)
+	}
+	return ca.ID, nil
+}
+
+func sortedStrings(s *schema.Set) []string {
+	out := make([]string, 0, s.Len())
+	for _, v := range s.List() {
+		out = append(out, v.(string))
+	}
+	slices.Sort(out)
+	return out
+}

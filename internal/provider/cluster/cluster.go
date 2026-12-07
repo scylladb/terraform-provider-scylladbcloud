@@ -198,17 +198,17 @@ func expandScaling(raw interface{}, region string, instances []model.CloudProvid
 	}
 
 	for _, family := range scaling.InstanceFamilies {
-		if i := cloudProvider.InstanceByFamilyNameFromInstances(family, instances); i == nil {
-			return nil, fmt.Errorf("unsupported scaling instance_family %q in region %s", family, region)
+		if err := lookupInstanceFamily(cloudProvider, instances, region, family); err != nil {
+			return nil, err
 		}
 	}
 
 	if instanceTypes := castToStringList(block["instance_types"]); len(instanceTypes) > 0 {
 		scaling.InstanceTypeIDs = make([]int64, 0, len(instanceTypes))
 		for _, instanceType := range instanceTypes {
-			instance := cloudProvider.InstanceByNameFromInstances(instanceType, instances)
-			if instance == nil {
-				return nil, fmt.Errorf("unsupported scaling instance_type %q in region %s", instanceType, region)
+			instance, err := lookupInstanceType(cloudProvider, instances, region, instanceType)
+			if err != nil {
+				return nil, err
 			}
 			scaling.InstanceTypeIDs = append(scaling.InstanceTypeIDs, instance.ID)
 		}
@@ -998,15 +998,9 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 			EnableDNSAssociation: d.Get("enable_dns").(bool),
 			Placement:            "true",
 		}
-		cloud                        = d.Get("cloud").(string)
-		cidr, cidrOK                 = d.GetOk("cidr_block")
-		byoa, byoaOK                 = d.GetOk("byoa_id")
-		region                       = d.Get("region").(string)
-		nodeType, nodeTypeOK         = d.GetOk("node_type")
-		scaling                      *model.Scaling
-		version, versionOK           = d.GetOk("scylla_version")
-		enableVpcPeering             = d.Get("enable_vpc_peering").(bool)
-		nodeDiskSize, nodeDiskSizeOK = d.GetOk("node_disk_size")
+		cidr, cidrOK     = d.GetOk("cidr_block")
+		byoa, byoaOK     = d.GetOk("byoa_id")
+		enableVpcPeering = d.Get("enable_vpc_peering").(bool)
 	)
 
 	if !enableVpcPeering {
@@ -1032,108 +1026,26 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 		}
 	}
 
-	cloudProvider := scyllaClient.Meta.ProviderByName(cloud)
-	if cloudProvider == nil {
-		return diag.Errorf(`unrecognized value %q for "cloud" attribute`, cloud)
-	}
-
 	clusterCreateRequest.CidrBlock = cidr.(string)
 
+	cd, err := resolveCloudData(ctx, scyllaClient, d)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	cloudProvider, instances := cd.provider, cd.instances
 	clusterCreateRequest.CloudProviderID = cloudProvider.CloudProvider.ID
-
-	mr := cloudProvider.RegionByName(region)
-	if mr != nil {
-		clusterCreateRequest.RegionID = mr.ID
-	} else {
-		return diag.Errorf(`unrecognized value %q for "region" attribute`, region)
+	clusterCreateRequest.RegionID = cd.region.ID
+	clusterCreateRequest.Scaling = cd.scaling
+	if cd.instance != nil {
+		clusterCreateRequest.InstanceID = cd.instance.ID
+		clusterCreateRequest.NumberOfNodes = int64(d.Get("min_nodes").(int))
 	}
+	clusterCreateRequest.AvailabilityZoneIDs = cd.zones
+	clusterCreateRequest.ScyllaVersionID = cd.versionID
 
-	instances, err := scyllaClient.ListCloudProviderInstancesPerRegion(ctx, cloudProvider.CloudProvider.ID, mr.ID)
-	if err != nil {
-		return diag.Errorf("failed to list cloud provider instances for region %q: %s", region, err)
-	}
-
-	clusterCreateRequest.EncryptionAtRest, err = expandEncryptionAtRest(cloud, d.Get("encryption_at_rest"))
+	clusterCreateRequest.EncryptionAtRest, err = expandEncryptionAtRest(d.Get("cloud").(string), d.Get("encryption_at_rest"))
 	if err != nil {
 		return diag.FromErr(err)
-	}
-
-	scaling, err = expandScaling(d.Get("scaling"), region, instances, cloudProvider)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
-	if scaling != nil {
-		clusterCreateRequest.Scaling = scaling
-	} else {
-		minNodes := d.Get("min_nodes").(int)
-		clusterCreateRequest.NumberOfNodes = int64(minNodes)
-	}
-
-	var mi *model.CloudProviderInstance
-	if scaling == nil {
-		nodeTypeStr := nodeType.(string)
-		if nodeDiskSizeOK {
-			if mi = cloudProvider.InstanceByNameAndDiskSizeFromInstances(nodeTypeStr, nodeDiskSize.(int), instances); mi == nil {
-				return diag.Errorf(
-					`unrecognized value combination: %q for "node_type" and %d for "node_disk_size" attributes`,
-					nodeTypeStr,
-					nodeDiskSize,
-				)
-			}
-		} else {
-			if mi = cloudProvider.InstanceByNameFromInstances(nodeTypeStr, instances); mi == nil {
-				return diag.Errorf(`unsupported node_type %q in region %s`, nodeTypeStr, mr.ExternalID)
-			}
-		}
-
-		clusterCreateRequest.InstanceID = mi.ID
-	} else if nodeDiskSizeOK || nodeTypeOK {
-		return diag.Errorf(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`)
-	}
-
-	// Handle availability zone IDs
-	if azIDs, ok := d.GetOk("availability_zone_ids"); ok {
-		// Figure out the cloud account ID; it's either BYOA or Scylla Account.
-		// If cloudAccountID is 0, we look up the active cloud account owned by Scylla.
-		cloudAccountID := clusterCreateRequest.AccountCredentialID
-		if cloudAccountID == 0 {
-			cloudAccounts, err := scyllaClient.ListCloudAccounts(ctx)
-			if err != nil {
-				return diag.Errorf("failed to list cloud accounts: %s", err)
-			}
-
-			ca := model.FindScyllaCloudAccount(cloudAccounts, cloudProvider.CloudProvider.ID)
-			if ca == nil {
-				return diag.Errorf(
-					"no active Scylla-owned cloud account found for cloud provider %q (ID %d)",
-					cloud, cloudProvider.CloudProvider.ID,
-				)
-			}
-			cloudAccountID = ca.ID
-		}
-
-		azIDsSet := azIDs.(*schema.Set)
-
-		var azIDList []string
-		for _, v := range azIDsSet.List() {
-			azIDList = append(azIDList, v.(string))
-		}
-		slices.Sort(azIDList)
-
-		if err := validateAvailabilityZoneIDs(ctx, scyllaClient, cloudAccountID, mr.ID, azIDList); err != nil {
-			return diag.FromErr(err)
-		}
-
-		clusterCreateRequest.AvailabilityZoneIDs = azIDList
-	}
-
-	if !versionOK {
-		clusterCreateRequest.ScyllaVersionID = scyllaClient.Meta.ScyllaVersions.DefaultScyllaVersionID
-	} else if mv := scyllaClient.Meta.VersionByName(version.(string)); mv != nil {
-		clusterCreateRequest.ScyllaVersionID = mv.ID
-	} else {
-		return diag.Errorf(`unrecognized value %q for "scylla_version" attribute`, version)
 	}
 
 	_, encryptionConfigured := configuredEncryptionAtRest(d.GetRawConfig())
