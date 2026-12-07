@@ -79,7 +79,7 @@ checks each rule before asking for review. The reviewer checks them again.
    fails is a bug. `providertest.CheckInPlaceFields` checks this in the
    unit tests of each resource. It changes each field without ForceNew to
    two new values. The plans must replace the resource, or Update must send
-   different requests for the two values. Only a field in
+   a request for each value, and the two requests must be different. Only a field in
    `Fixture.DeleteOnly`, such as `backup_retention_days`, can reach the API
    in Delete instead. Each such field must be in the config of a fixture.
    The check does not add or remove a whole block. The known bugs are in
