@@ -476,6 +476,16 @@ func TestConnectionConfigErrors(t *testing.T) {
   }
 }
 `, err: `type "GCP_PRIVATE_SERVICE_CONNECT" is not supported by scylladbcloud_cluster_connection`},
+		{name: "unknown type", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "AWS_US_EAST_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_CARRIER_PIGEON"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `unknown type "AWS_CARRIER_PIGEON", expected one of: AWS_TGW_ATTACHMENT, AWS_VPC_PEERING, GCP_VPC_PEERING`},
 	})
 }
 
@@ -497,16 +507,6 @@ func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }
 func TestMissingConfigChecks(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
-		{name: "unknown connection type", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
-  cluster_id = 1
-  datacenter = "AWS_US_EAST_1"
-  cidrlist   = ["10.1.0.0/16"]
-  type       = "AWS_CARRIER_PIGEON"
-  data = {
-    tgwid = "tgw-1"
-  }
-}
-`, err: `AWS_CARRIER_PIGEON`},
 		{name: "unknown connection datacenter", xfail: "CLOUD-5786", api: serveDatacenters, config: `resource "scylladbcloud_cluster_connection" "test" {
   cluster_id = 1
   datacenter = "MARS_NORTH_1"

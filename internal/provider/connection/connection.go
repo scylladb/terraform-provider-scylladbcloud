@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,7 +97,8 @@ func ResourceClusterConnection() *schema.Resource {
 				},
 			},
 			"type": {
-				Description: "Connection Type. Changing it replaces the connection. `AWS_PRIVATE_LINK` and " +
+				Description: "Connection Type: `AWS_TGW_ATTACHMENT`, `AWS_VPC_PEERING` or `GCP_VPC_PEERING`. " +
+					"Changing it replaces the connection. `AWS_PRIVATE_LINK` and " +
 					"`GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.",
 				Required:         true,
 				ForceNew:         true,
@@ -219,10 +221,17 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	return diag.FromErr(s.Err())
 }
 
+// connectionTypes are the types that the resource supports. The API also has
+// the private connection types AWS_PRIVATE_LINK and
+// GCP_PRIVATE_SERVICE_CONNECT.
+var connectionTypes = []string{"AWS_TGW_ATTACHMENT", "AWS_VPC_PEERING", "GCP_VPC_PEERING"}
+
 func checkConnectionType(connType string) error {
-	switch connType {
-	case "AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT":
+	switch {
+	case connType == "AWS_PRIVATE_LINK", connType == "GCP_PRIVATE_SERVICE_CONNECT":
 		return fmt.Errorf("type %q is not supported by scylladbcloud_cluster_connection", connType)
+	case !slices.Contains(connectionTypes, connType):
+		return fmt.Errorf("unknown type %q, expected one of: %s", connType, strings.Join(connectionTypes, ", "))
 	}
 	return nil
 }
