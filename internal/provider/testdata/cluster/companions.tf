@@ -1,6 +1,8 @@
 # Optional resources on the cluster of main.tf. A test turns them on with
 # variables, so that it can check them without a cluster of its own. Each
 # cluster costs about 25 minutes. By default, none of them exists.
+# testdata/cluster_last_release has a copy of this file. Keep the two the
+# same.
 
 variable "allowlist_cidr" {
   type    = string

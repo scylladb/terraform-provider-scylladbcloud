@@ -1,4 +1,6 @@
 # An X Cloud cluster, which scales by policy instead of a node type.
+# testdata/cluster_xcloud_last_release has a copy of this file. Keep the two
+# the same.
 
 variable "name" {
   type = string
