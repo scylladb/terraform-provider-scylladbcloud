@@ -1,10 +1,8 @@
 package cluster
 
 import (
-	"encoding/json"
 	"net/http"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -53,7 +51,10 @@ func clusterFixture(name string, cl *model.Cluster, config map[string]any) provi
 			srv := scyllatest.New(t)
 			c := srv.MetaClient(t)
 			state := importCluster(t, srv, c, cl)
-			serveChanges(srv, cl)
+			// The API does not return backup_retention_days, so Read does
+			// not set it. The config has the default, 1.
+			state.Attributes["backup_retention_days"] = "1"
+			serveChanges(srv)
 			return c, srv, state
 		},
 		Values: map[string][2]any{
@@ -67,42 +68,12 @@ func clusterFixture(name string, cl *model.Cluster, config map[string]any) provi
 	}
 }
 
-// serveChanges answers a resize, a scaling update and a delete of cl. After a
-// resize or a scaling update, the fake API has the changed cluster.
-func serveChanges(srv *scyllatest.Server, cl *model.Cluster) {
-	var mu sync.Mutex
-	current := *cl
-	change := func(f func(c *model.Cluster)) scyllatest.Response {
-		mu.Lock()
-		defer mu.Unlock()
-		dc := *current.Datacenter
-		current.Datacenter = &dc
-		f(&current)
-		current.Datacenters = []model.Datacenter{dc}
-		changed := current
-		srv.ServeCluster(&changed)
-		return scyllatest.Response{Data: model.ClusterRequest{ID: 21, Status: "QUEUED"}}
-	}
-	bad := scyllatest.Response{Status: http.StatusBadRequest, Error: "BAD_BODY"}
-
-	srv.Handle(http.MethodPost, clusterPath+"/resize", func(_ *http.Request, body []byte) scyllatest.Response {
-		var req struct {
-			DCNodes []struct {
-				WantedSize int `json:"wantedSize"`
-			} `json:"dcNodes"`
-		}
-		if err := json.Unmarshal(body, &req); err != nil || len(req.DCNodes) != 1 {
-			return bad
-		}
-		return change(func(c *model.Cluster) { c.Nodes = scyllatest.Nodes(c.ID, req.DCNodes[0].WantedSize) })
-	})
-	srv.Handle(http.MethodPut, clusterPath+"/dc/30/scaling", func(_ *http.Request, body []byte) scyllatest.Response {
-		var s model.Scaling
-		if err := json.Unmarshal(body, &s); err != nil {
-			return bad
-		}
-		return change(func(c *model.Cluster) { c.Datacenter.Scaling = &s })
-	})
+// serveChanges answers a resize, a scaling update and a delete of cluster 3.
+// The check compares only the requests, so the cluster does not change.
+func serveChanges(srv *scyllatest.Server) {
+	queued := model.ClusterRequest{ID: 21, Status: "QUEUED"}
+	srv.Reply(http.MethodPost, clusterPath+"/resize", queued)
+	srv.Reply(http.MethodPut, clusterPath+"/dc/30/scaling", queued)
 	// A second instance family, so that instance_families can change.
 	srv.Reply(http.MethodGet, "/deployment/cloud-provider/1/region/1", model.CloudProviderInstances{
 		Instances: append(slices.Clone(scyllatest.Instances), model.CloudProviderInstance{

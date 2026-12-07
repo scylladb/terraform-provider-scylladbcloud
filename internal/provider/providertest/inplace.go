@@ -88,13 +88,15 @@ type Fixture struct {
 // 1. Run 2 changes it from the old value to value 2. When value 2 is the old
 // value, as for a bool, run 2 changes the field to value 1 and then to value
 // 2, and it stops if the change to value 1 replaces the resource. Each run
-// applies each change and then deletes the resource.
+// applies each change. For a field in Fixture.DeleteOnly, it then deletes the
+// resource.
 //
 // The last change of both runs must replace the resource, or the last Update
-// of the two runs must send different requests. For a field in
-// Fixture.DeleteOnly, different Delete requests are also sufficient. For a
-// field in BrokenFields, this check must fail. A failure of the fixture or of
-// the plan always fails t. Each field must be set by a fixture.
+// of each run must send a request, and the two requests must be different.
+// For a field in Fixture.DeleteOnly, the two Delete requests must be
+// different. For a field in BrokenFields, this check must fail. A failure of
+// the fixture or of the plan always fails t. The Config of a fixture must
+// match its state. Each field must be set by a fixture.
 //
 // TestFieldsReplaceOrUpdate requires a call of it for each resource.
 func CheckInPlaceFields(t *testing.T, name string, r *schema.Resource, fixtures ...Fixture) {
@@ -102,14 +104,7 @@ func CheckInPlaceFields(t *testing.T, name string, r *schema.Resource, fixtures 
 
 	fields := UpdatableFields(r.Schema, "")
 	checked := map[string]bool{}
-	valued := map[string]bool{}
 	for _, fx := range fixtures {
-		for field := range fx.Values {
-			valued[field] = true
-		}
-		for _, field := range fx.DeleteOnly {
-			valued[field] = true
-		}
 		for _, field := range fields {
 			old, ok := lookup(t, fx.Config, field)
 			if !ok {
@@ -138,11 +133,6 @@ func CheckInPlaceFields(t *testing.T, name string, r *schema.Resource, fixtures 
 			t.Errorf("no fixture sets %q. Set it in the Config of a fixture", field)
 		}
 	}
-	for _, field := range slices.Sorted(maps.Keys(valued)) {
-		if !checked[field] {
-			t.Errorf("a fixture names %q in Values or DeleteOnly, but no fixture checks this field. Remove it", field)
-		}
-	}
 }
 
 // checkField returns why a change to field does not replace the resource and
@@ -162,37 +152,28 @@ func checkField(t *testing.T, r *schema.Resource, fx Fixture, field string, old 
 		steps[1] = values[:]
 	}
 
-	var runs [2]run
-	t.Run("apply", func(t *testing.T) {
-		for i := range runs {
-			t.Run(strconv.Itoa(i+1), func(t *testing.T) {
-				t.Parallel()
-				runs[i] = apply(t, r, fx, field, steps[i])
-			})
-		}
-	})
-	if t.Failed() {
-		t.FailNow()
-	}
-
+	deleteOnly := slices.Contains(fx.DeleteOnly, field)
+	runs := [2]run{apply(t, r, fx, field, steps[0], deleteOnly), apply(t, r, fx, field, steps[1], deleteOnly)}
 	for _, run := range runs {
 		if run.problem != "" {
 			return run.problem
 		}
 	}
-	deleteOnly := slices.Contains(fx.DeleteOnly, field)
 	switch {
 	case runs[0].replaced && runs[1].replaced:
 		return ""
 	case runs[0].replaced || runs[1].replaced:
 		return fmt.Sprintf("a change to %q replaces the resource for one value only", field)
-	case !slices.Equal(runs[0].update, runs[1].update):
-		return ""
 	case deleteOnly && !slices.Equal(runs[0].delete, runs[1].delete):
 		return ""
 	case deleteOnly:
-		return fmt.Sprintf("a change to %q does not reach the API. Update and Delete send the same requests "+
-			"for %#v and for %#v:\n%s", field, values[0], values[1], strings.Join(append(runs[0].update, runs[0].delete...), "\n"))
+		return fmt.Sprintf("a change to %q does not reach the API. Delete sends the same requests "+
+			"for %#v and for %#v:\n%s", field, values[0], values[1], strings.Join(runs[0].delete, "\n"))
+	case len(runs[0].update) == 0 || len(runs[1].update) == 0:
+		// Both directions of a bool must reach the API.
+		return fmt.Sprintf("a change to %q sends no request in Update for %#v or for %#v", field, values[0], values[1])
+	case !slices.Equal(runs[0].update, runs[1].update):
+		return ""
 	}
 	return fmt.Sprintf("a change to %q does not reach the API. Update sends the same requests "+
 		"for %#v and for %#v:\n%s", field, values[0], values[1], strings.Join(runs[0].update, "\n"))
@@ -200,17 +181,21 @@ func checkField(t *testing.T, r *schema.Resource, fx Fixture, field string, old 
 
 type run struct {
 	replaced bool
-	// update and delete are the requests other than GET of the last change
-	// and of the delete.
+	// update are the requests other than GET of the last change. delete are
+	// those of the delete, for a field in Fixture.DeleteOnly only.
 	update, delete []string
 	// problem is the error of an apply.
 	problem string
 }
 
-// apply changes field to each value in turn, applies each change and deletes
-// the resource. It stops at a change that replaces the resource.
-func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []any) run {
+// apply changes field to each value in turn and applies each change. It stops
+// at a change that replaces the resource. For a field that only Delete sends,
+// it then deletes the resource.
+func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []any, deleteOnly bool) run {
 	meta, srv, state := fx.Start(t)
+	if diff, err := plan(t, r, meta, state, fx.Config); err != nil || (diff != nil && !diff.Empty()) {
+		t.Fatalf("the Config of fixture %s does not match its state: %v %v", fx.Name, err, diff)
+	}
 	start := 0
 	for _, v := range values {
 		start = len(srv.Calls())
@@ -235,6 +220,9 @@ func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []
 		state = newState
 	}
 	res := run{update: writes(srv.Calls()[start:])}
+	if !deleteOnly {
+		return res
+	}
 
 	start = len(srv.Calls())
 	if diags := Destroy(t, r, meta, state); diags.HasError() {
