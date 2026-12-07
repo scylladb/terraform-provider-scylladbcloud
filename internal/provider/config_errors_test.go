@@ -489,6 +489,37 @@ func TestConnectionConfigErrors(t *testing.T) {
 	})
 }
 
+// The plan reads the datacenters of the cluster to check the connection
+// datacenter.
+func TestConnectionDatacenterErrors(t *testing.T) {
+	t.Parallel()
+	const connection = `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = %s
+  datacenter = %q
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_TGW_ATTACHMENT"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`
+	runConfigCases(t, []configCase{
+		{
+			name: "valid datacenter", api: serveDatacenters,
+			config: fmt.Sprintf(connection, "1", "aws_us_east_1"),
+		},
+		{
+			name: "unknown datacenter", api: serveDatacenters,
+			config: fmt.Sprintf(connection, "1", "MARS_NORTH_1"),
+			err:    `unknown datacenter "MARS_NORTH_1" for cluster 1, expected one of: AWS_US_EAST_1`,
+		},
+		{
+			name:   "cluster_id unknown at plan",
+			config: terraformData("cluster", "1") + fmt.Sprintf(connection, "terraform_data.cluster.output", "MARS_NORTH_1"),
+		},
+	})
+}
+
 // serveZones answers the AWS cloud account 7 of ScyllaDB and its zones
 // use1-az1 and use1-az4.
 func serveZones(s *scyllatest.Server) {
@@ -500,22 +531,3 @@ func serveZones(s *scyllatest.Server) {
 
 // serveDatacenters answers the datacenters of cluster 1: AWS_US_EAST_1.
 func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }
-
-// The provider accepts these invalid values at plan, and only the API
-// rejects them at apply. Each case states the error that the plan must give:
-// the error output names the invalid value or argument.
-func TestMissingConfigChecks(t *testing.T) {
-	t.Parallel()
-	runConfigCases(t, []configCase{
-		{name: "unknown connection datacenter", xfail: "CLOUD-5786", api: serveDatacenters, config: `resource "scylladbcloud_cluster_connection" "test" {
-  cluster_id = 1
-  datacenter = "MARS_NORTH_1"
-  cidrlist   = ["10.1.0.0/16"]
-  type       = "AWS_TGW_ATTACHMENT"
-  data = {
-    tgwid = "tgw-1"
-  }
-}
-`, err: `MARS_NORTH_1`},
-	})
-}

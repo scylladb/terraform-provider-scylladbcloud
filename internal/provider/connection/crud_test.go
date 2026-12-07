@@ -175,11 +175,16 @@ func TestCreateConnectionErrors(t *testing.T) {
 
 			config := connectionConfig()
 			config["datacenter"] = tt.datacenter
-			state, diags := providertest.Apply(t, ResourceClusterConnection(), c, nil, config)
+
+			// The plan checks the datacenter when it knows it, so the
+			// test calls the create without a plan, as for a datacenter
+			// that the plan did not know.
+			r := ResourceClusterConnection()
+			d := schema.TestResourceDataRaw(t, r.Schema, config)
+			diags := r.CreateContext(context.Background(), d, c)
 
 			require.True(t, diags.HasError())
 			require.Contains(t, diags[0].Summary, tt.wantErr)
-			require.Nil(t, state)
 			require.Len(t, srv.CallsTo(http.MethodPost, connectionsPath), tt.wantPosts)
 		})
 	}

@@ -59,6 +59,8 @@ func ResourceClusterConnection() *schema.Resource {
 			},
 		},
 
+		CustomizeDiff: checkDatacenter,
+
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(clusterConnectionRetryTimeout),
 			Update: schema.DefaultTimeout(clusterConnectionRetryTimeout),
@@ -225,6 +227,41 @@ func findDatacenter(dcs []model.Datacenter, name string) *model.Datacenter {
 		}
 	}
 	return nil
+}
+
+// checkDatacenter checks that the cluster has the configured datacenter. It
+// checks only a new connection. A change of cluster_id or datacenter
+// replaces the connection, and Terraform plans the new connection again as a
+// create. It does no check when the plan does not know cluster_id or
+// datacenter, for example for a cluster that the apply creates. Unit tests
+// that plan without a client get no check.
+func checkDatacenter(ctx context.Context, d *schema.ResourceDiff, meta any) error {
+	c, _ := meta.(*scylla.Client)
+	config := d.GetRawConfig()
+	if c == nil || config.IsNull() || !config.IsKnown() || d.Id() != "" {
+		return nil
+	}
+
+	clusterIDVal, dcNameVal := config.GetAttr("cluster_id"), config.GetAttr("datacenter")
+	if !clusterIDVal.IsKnown() || clusterIDVal.IsNull() || !dcNameVal.IsKnown() || dcNameVal.IsNull() {
+		return nil
+	}
+	clusterID, _ := clusterIDVal.AsBigFloat().Int64()
+	dcName := dcNameVal.AsString()
+
+	dcs, err := c.ListDataCenters(ctx, clusterID)
+	if err != nil {
+		return fmt.Errorf("failed to read the datacenters of cluster %d: %w", clusterID, err)
+	}
+
+	if findDatacenter(dcs, dcName) != nil {
+		return nil
+	}
+	names := make([]string, 0, len(dcs))
+	for _, dc := range dcs {
+		names = append(names, dc.Name)
+	}
+	return fmt.Errorf("unknown datacenter %q for cluster %d, expected one of: %s", dcName, clusterID, strings.Join(names, ", "))
 }
 
 // connectionTypes are the types that the resource supports. The API also has
