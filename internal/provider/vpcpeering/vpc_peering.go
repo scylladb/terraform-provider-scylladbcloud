@@ -201,12 +201,12 @@ func resourceVPCPeeringCreate(ctx context.Context, d *schema.ResourceData, meta 
 
 	d.SetId(vp.ExternalID)
 
-	_ = d.Set("vpc_peering_id", vp.ID)
-	_ = d.Set("connection_id", vp.ExternalID)
-	_ = d.Set("network_link", vp.NetworkLink())
-	_ = d.Set("peer_cidr_blocks", cidrList)
-
-	return nil
+	s := schemautils.NewSetter(d)
+	s.Set("vpc_peering_id", vp.ID)
+	s.Set("connection_id", vp.ExternalID)
+	s.Set("network_link", vp.NetworkLink())
+	s.Set("peer_cidr_blocks", cidrList)
+	return diag.FromErr(s.Err())
 }
 
 func resourceVPCPeeringRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -271,21 +271,21 @@ func resourceVPCPeeringRead(ctx context.Context, d *schema.ResourceData, meta in
 	}
 
 	// Keep the configured region when the API returns none, as for a GCP peering.
+	s := schemautils.NewSetter(d)
 	if region := peerRegionName(p, vpcPeering); region != "" {
-		_ = d.Set("peer_region", region)
+		s.Set("peer_region", region)
 	}
 
-	_ = d.Set("datacenter", cluster.Datacenter.Name)
-	_ = d.Set("peer_vpc_id", vpcPeering.VPCID)
-	_ = d.Set("peer_account_id", vpcPeering.OwnerID)
-	_ = d.Set("vpc_peering_id", vpcPeering.ID)
-	_ = d.Set("connection_id", vpcPeering.ExternalID)
-	_ = d.Set("cluster_id", cluster.ID)
-	_ = d.Set("network_link", vpcPeering.NetworkLink())
-	_ = d.Set("allow_cql", vpcPeering.AllowCQL)
-	_ = d.Set("peer_cidr_blocks", vpcPeering.CIDRList)
-
-	return nil
+	s.Set("datacenter", cluster.Datacenter.Name)
+	s.Set("peer_vpc_id", vpcPeering.VPCID)
+	s.Set("peer_account_id", vpcPeering.OwnerID)
+	s.Set("vpc_peering_id", vpcPeering.ID)
+	s.Set("connection_id", vpcPeering.ExternalID)
+	s.Set("cluster_id", cluster.ID)
+	s.Set("network_link", vpcPeering.NetworkLink())
+	s.Set("allow_cql", vpcPeering.AllowCQL)
+	s.Set("peer_cidr_blocks", vpcPeering.CIDRList)
+	return diag.FromErr(s.Err())
 }
 
 // peeringClusters is the cluster list of the account, as a peering lookup
@@ -577,7 +577,9 @@ func resourceVPCPeeringImport(ctx context.Context, d *schema.ResourceData, meta 
 
 	d.SetId(connID)
 	if hasRegion {
-		_ = d.Set("peer_region", region)
+		if err := schemautils.Set(d, "peer_region", region); err != nil {
+			return nil, err
+		}
 	}
 
 	if diags := resourceVPCPeeringRead(ctx, d, meta); diags.HasError() {

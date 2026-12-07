@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 // A ResourceData.Set error tells that the value or the attribute name does
@@ -17,25 +15,23 @@ import (
 // no message.
 func TestStateSetErrorsAreChecked(t *testing.T) {
 	t.Parallel()
-	xfail.Run(t, "CLOUD-5785", func(t *xfail.T) {
-		fset := token.NewFileSet()
-		err := filepath.WalkDir(".", func(path string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			f, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			for _, pos := range discardedStateSets(f) {
-				t.Errorf("%s: the error of ResourceData.Set is discarded", fset.Position(pos))
-			}
-			return nil
-		})
-		if err != nil {
-			t.T.Fatal(err)
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(".", func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
 		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		for _, pos := range discardedStateSets(f) {
+			t.Errorf("%s: the error of ResourceData.Set is discarded", fset.Position(pos))
+		}
+		return nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // discardedStateSets returns the calls to Set on a *schema.ResourceData
