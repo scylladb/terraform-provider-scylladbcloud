@@ -238,6 +238,33 @@ func TestClusterConfigErrors(t *testing.T) {
   }
 `), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0.95`},
 
+		{name: "valid alternator cluster", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = "forbid"
+`)},
+		// The create does not send an empty user_api_interface.
+		{name: "empty user_api_interface", config: clusterConfig(clusterBody + `
+  user_api_interface = ""
+`)},
+		{name: "unknown user_api_interface", config: clusterConfig(clusterBody + `
+  user_api_interface = "MONGODB"
+`), err: `expected user_api_interface to be one of ["CQL" "ALTERNATOR"], got MONGODB`},
+		{name: "user_api_interface in lower case", config: clusterConfig(clusterBody + `
+  user_api_interface = "cql"
+`), err: `expected user_api_interface to be one of ["CQL" "ALTERNATOR"], got cql`},
+		{name: "unknown alternator_write_isolation", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = "sometimes"
+`), err: `expected alternator_write_isolation to be one of ["forbid" "only_rmw_uses_lwt" "always"] for an ALTERNATOR cluster, got "sometimes"`},
+		{name: "empty alternator_write_isolation", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = ""
+`), err: `expected alternator_write_isolation to be one of ["forbid" "only_rmw_uses_lwt" "always"] for an ALTERNATOR cluster, got ""`},
+		// The create of a CQL cluster does not send alternator_write_isolation.
+		{name: "alternator_write_isolation of a CQL cluster", config: clusterConfig(clusterBody + `
+  alternator_write_isolation = "sometimes"
+`)},
+
 		{name: "key_id with encryption off", config: clusterConfig(clusterBody + `
   encryption_at_rest {
     enabled = false
@@ -416,13 +443,6 @@ func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }
 func TestMissingConfigChecks(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
-		{name: "unknown user_api_interface", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  user_api_interface = "MONGODB"
-`), err: `MONGODB`},
-		{name: "unknown alternator_write_isolation", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  user_api_interface         = "ALTERNATOR"
-  alternator_write_isolation = "sometimes"
-`), err: `sometimes`},
 		{name: "cluster cidr_block not a CIDR", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
   cidr_block = "10.0.1.0"
 `), err: `10.0.1.0`},

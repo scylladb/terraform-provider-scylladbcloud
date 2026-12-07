@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 const (
@@ -104,6 +105,43 @@ func validateConfiguredAvailabilityZones(d *schema.ResourceDiff) error {
 		)
 	}
 	return nil
+}
+
+// alternatorWriteIsolations are the values of alternator_write_isolation that
+// the API accepts for a new ALTERNATOR cluster.
+var alternatorWriteIsolations = []string{"forbid", "only_rmw_uses_lwt", "always"}
+
+// validateAlternatorWriteIsolation checks alternator_write_isolation of a new
+// ALTERNATOR cluster, as the API does. An old cluster can have other values,
+// such as an empty one.
+func validateAlternatorWriteIsolation(d *schema.ResourceDiff) error {
+	config := d.GetRawConfig()
+	if config.IsNull() || !config.IsKnown() || d.Id() != "" {
+		return nil
+	}
+	if !config.GetAttr("user_api_interface").IsKnown() || !config.GetAttr("alternator_write_isolation").IsKnown() {
+		return nil
+	}
+	if d.Get("user_api_interface").(string) != "ALTERNATOR" {
+		return nil
+	}
+	isolation := d.Get("alternator_write_isolation").(string)
+	if slices.Contains(alternatorWriteIsolations, isolation) {
+		return nil
+	}
+	return fmt.Errorf("expected alternator_write_isolation to be one of %q for an ALTERNATOR cluster, got %q",
+		alternatorWriteIsolations, isolation)
+}
+
+// emptyOr accepts an empty string, which the create does not send, and checks
+// other values with f.
+func emptyOr(f func(any, string) ([]string, []error)) func(any, string) ([]string, []error) {
+	return func(v any, k string) ([]string, []error) {
+		if s, ok := v.(string); ok && s == "" {
+			return nil, nil
+		}
+		return f(v, k)
+	}
 }
 
 // plannedReplicationFactor returns the replication factor from the config. If
@@ -643,6 +681,10 @@ func resourceClusterCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, m
 		return err
 	}
 
+	if err := validateAlternatorWriteIsolation(d); err != nil {
+		return err
+	}
+
 	if err := planReplicationFactorChange(d); err != nil {
 		return err
 	}
@@ -767,18 +809,20 @@ func ResourceCluster() *schema.Resource {
 				Type:        schema.TypeInt,
 			},
 			"user_api_interface": {
-				Description: "The type of user API interface. Valid values are CQL or ALTERNATOR.",
-				Optional:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
-				Default:     "CQL",
+				Description:      "The type of user API interface. Valid values are CQL or ALTERNATOR.",
+				Optional:         true,
+				ForceNew:         true,
+				Type:             schema.TypeString,
+				Default:          "CQL",
+				ValidateDiagFunc: validation.ToDiagFunc(emptyOr(validation.StringInSlice([]string{"CQL", "ALTERNATOR"}, false))),
 			},
 			"alternator_write_isolation": {
-				Description: "The write isolation policy. Used only for the ALTERNATOR API interface.",
-				Optional:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
-				Default:     "only_rmw_uses_lwt",
+				Description: "The write isolation policy. Used only for the ALTERNATOR API interface. " +
+					"Valid values are forbid, only_rmw_uses_lwt and always.",
+				Optional: true,
+				ForceNew: true,
+				Type:     schema.TypeString,
+				Default:  "only_rmw_uses_lwt",
 				// A CQL cluster does not use the value, so a change must not
 				// replace it. An imported CQL cluster has no value in state.
 				DiffSuppressFunc: func(_, _, _ string, d *schema.ResourceData) bool {

@@ -8,8 +8,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 )
 
 // An imported cluster starts from empty state and gets only what Read stores.
@@ -61,6 +63,30 @@ func TestAlternatorWriteIsolationPlan(t *testing.T) {
 				got = a != nil && (a.Old != a.New || a.NewRemoved)
 			}
 			require.Equal(t, tt.wantDiff, got)
+		})
+	}
+}
+
+// An old ALTERNATOR cluster can keep an isolation that a new cluster cannot
+// get.
+func TestAlternatorWriteIsolationOfExistingCluster(t *testing.T) {
+	t.Parallel()
+	for name, isolation := range map[string]string{"old value": "always_use_lwt", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			cl := scyllatest.Cluster(3)
+			cl.UserAPIInterface = "ALTERNATOR"
+			cl.AlternatorWriteIsolation = isolation
+			state := importCluster(t, srv, c, cl)
+			config := standardConfig()
+			config["user_api_interface"] = "ALTERNATOR"
+			config["alternator_write_isolation"] = isolation
+
+			_, err := providertest.Plan(t, ResourceCluster(), c, state, config)
+
+			require.NoError(t, err)
 		})
 	}
 }
