@@ -12,6 +12,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -448,7 +449,6 @@ func TestDeleteCluster(t *testing.T) {
 		reply   scyllatest.Response
 		wantErr string
 	}{
-		{name: "queued", reply: scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "QUEUED"}}},
 		{name: "already deleted", reply: scyllatest.Response{Error: "040001"}},
 		{
 			name:    "unknown request status",
@@ -476,4 +476,26 @@ func TestDeleteCluster(t *testing.T) {
 			require.Contains(t, diags[0].Summary, tt.wantErr)
 		})
 	}
+}
+
+// The API only queues a delete. Destroy waits until the delete request ends,
+// so that the cluster is gone when destroy returns.
+func TestDeleteClusterWaits(t *testing.T) {
+	t.Parallel()
+	xfail.Run(t, "CLOUD-5783", func(x *xfail.T) {
+		const requestPath = "/account/1/cluster/request/30"
+		srv := scyllatest.New(x.T)
+		srv.Reply(http.MethodGet, clusterPath+"/request", []model.ClusterRequest{})
+		srv.Reply(http.MethodPost, clusterPath+"/delete", model.ClusterRequest{ID: 30, Status: "QUEUED"})
+		srv.Sequence(http.MethodGet, requestPath,
+			scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "IN_PROGRESS"}},
+			scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "COMPLETED"}},
+		)
+		state := providertest.State("3", map[string]string{"name": "cluster-3"})
+
+		diags := providertest.Destroy(x.T, ResourceCluster(), srv.Client(x.T), state)
+
+		require.False(x, diags.HasError(), "%v", diags)
+		require.Len(x, srv.CallsTo(http.MethodGet, requestPath), 2)
+	})
 }
