@@ -1,7 +1,6 @@
 package connection
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -53,37 +52,23 @@ func TestStatusValidation(t *testing.T) {
 	}
 }
 
-// The API does not change the status of PrivateLink and Private Service
-// Connect connections, so INACTIVE must fail in plan, before the create.
-func TestStatusChangeable(t *testing.T) {
+func TestTypeValidation(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		connType, status string
-		wantErr          bool
-	}{
-		{connType: "AWS_TGW_ATTACHMENT", status: "INACTIVE"},
-		{connType: "AWS_PRIVATE_LINK", status: "ACTIVE"},
-		{connType: "AWS_PRIVATE_LINK", status: "INACTIVE", wantErr: true},
-		{connType: "GCP_PRIVATE_SERVICE_CONNECT", status: "INACTIVE", wantErr: true},
-	} {
-		t.Run(tt.connType+"/"+tt.status, func(t *testing.T) {
+	for _, connType := range []string{"AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT"} {
+		t.Run(connType, func(t *testing.T) {
 			t.Parallel()
 			config := terraform.NewResourceConfigRaw(map[string]any{
 				"cluster_id": 3,
 				"datacenter": "AWS_US_EAST_1",
-				"type":       tt.connType,
+				"type":       connType,
 				"cidrlist":   []any{"10.0.0.0/16"},
 				"data":       map[string]any{"key": "value"},
-				"status":     tt.status,
 			})
 
-			_, err := ResourceClusterConnection().Diff(context.Background(), nil, config, nil)
+			diags := ResourceClusterConnection().Validate(config)
 
-			if !tt.wantErr {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, `status "INACTIVE" is not supported for `+tt.connType)
+			require.Len(t, diags, 1, "%v", diags)
+			require.Contains(t, diags[0].Summary, `type "`+connType+`" is not supported by scylladbcloud_cluster_connection`)
 		})
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,12 +44,14 @@ func ResourceClusterConnection() *schema.Resource {
 		},
 		UpdateContext: resourceClusterConnectionUpdate,
 		DeleteContext: resourceClusterConnectionDelete,
-		CustomizeDiff: checkStatusChangeable,
 
 		Importer: &schema.ResourceImporter{
 			StateContext: func(ctx context.Context, data *schema.ResourceData, i interface{}) ([]*schema.ResourceData, error) {
 				err := resourceClusterConnectionRead(ctx, data, i)
 				if err != nil {
+					return nil, err
+				}
+				if err := checkConnectionType(data.Get("type").(string)); err != nil {
 					return nil, err
 				}
 				return []*schema.ResourceData{data}, nil
@@ -94,15 +95,16 @@ func ResourceClusterConnection() *schema.Resource {
 				},
 			},
 			"type": {
-				Description: "Connection Type",
-				Required:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
+				Description: "Connection Type. Changing it replaces the connection. `AWS_PRIVATE_LINK` and " +
+					"`GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.",
+				Required:         true,
+				ForceNew:         true,
+				Type:             schema.TypeString,
+				ValidateDiagFunc: validateConnectionType,
 			},
 			"status": {
 				Description: "The connection status: `ACTIVE` or `INACTIVE`. A connection with `INACTIVE` is " +
-					"created as active and then turned off. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` " +
-					"connections are always `ACTIVE`.",
+					"created as active and then turned off.",
 				Optional:         true,
 				Default:          "ACTIVE",
 				ValidateDiagFunc: validation.ToDiagFunc(validation.StringInSlice([]string{"ACTIVE", "INACTIVE"}, false)),
@@ -215,19 +217,17 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	return nil
 }
 
-// fixedStatusTypes are the connection types whose status the API does not
-// change. Their connections are always active.
-var fixedStatusTypes = []string{"AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT"}
-
-// checkStatusChangeable stops in plan a status that the API rejects. Without
-// it, the create succeeds and then the status change fails, so the
-// connection stays active.
-func checkStatusChangeable(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-	connType := d.Get("type").(string)
-	if d.Get("status").(string) == "INACTIVE" && slices.Contains(fixedStatusTypes, connType) {
-		return fmt.Errorf(`status "INACTIVE" is not supported for %s connections, they are always active`, connType)
+func checkConnectionType(connType string) error {
+	switch connType {
+	case "AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT":
+		return fmt.Errorf("type %q is not supported by scylladbcloud_cluster_connection", connType)
 	}
 	return nil
+}
+
+func validateConnectionType(v any, _ cty.Path) diag.Diagnostics {
+	connType, _ := v.(string)
+	return diag.FromErr(checkConnectionType(connType))
 }
 
 var errNotFound = errors.New("not found")

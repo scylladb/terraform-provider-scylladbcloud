@@ -227,6 +227,28 @@ func TestImportConnection(t *testing.T) {
 	require.Equal(t, "AWS_US_EAST_1", states[0].Get("datacenter"))
 }
 
+func TestImportConnectionPrivateType(t *testing.T) {
+	t.Parallel()
+	for _, connType := range []string{"AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT"} {
+		t.Run(connType, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {{ID: 3, DCCount: 1}}})
+			srv.ServeCluster(scyllatest.Cluster(3))
+			conn := testConnection("ACTIVE")
+			conn.Type = connType
+			conn.Data = nil
+			srv.Reply(http.MethodGet, connectionPath, conn)
+
+			states, err := importConnection(t.Context(), c)
+
+			require.ErrorContains(t, err, `type "`+connType+`" is not supported by scylladbcloud_cluster_connection`)
+			require.Empty(t, states)
+		})
+	}
+}
+
 func TestImportConnectionClusterError(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
