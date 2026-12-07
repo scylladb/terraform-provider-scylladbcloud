@@ -186,6 +186,44 @@ func TestCreateConnectionErrors(t *testing.T) {
 	}
 }
 
+// The API created the connection, so the state must keep its ID. Terraform
+// then marks it as tainted.
+func TestCreateConnectionReadError(t *testing.T) {
+	t.Skip("xfail CLOUD-5781: fails until the fix")
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		reads   []scyllatest.Response
+		wantErr string
+	}{
+		{
+			name:    "first read fails",
+			reads:   []scyllatest.Response{{Error: "UNKNOWN_ERROR"}},
+			wantErr: `error waiting for cluster connection to become "ACTIVE"`,
+		},
+		{
+			name:    "read after the wait fails",
+			reads:   []scyllatest.Response{{Data: testConnection("ACTIVE")}, {Data: testConnection("ACTIVE")}, {Error: "UNKNOWN_ERROR"}},
+			wantErr: "error reading cluster connection 9",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			serveCreate(srv)
+			srv.Sequence(http.MethodGet, connectionPath, tt.reads...)
+
+			state, diags := providertest.Apply(t, ResourceClusterConnection(), c, nil, connectionConfig())
+
+			require.NotNil(t, state)
+			require.Equal(t, "9", state.ID)
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+		})
+	}
+}
+
 func TestReadConnection(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
