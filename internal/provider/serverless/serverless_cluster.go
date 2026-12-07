@@ -152,6 +152,22 @@ func resourceServerlessClusterCreate(ctx context.Context, d *schema.ResourceData
 	return diag.FromErr(schemautils.Set(d, "cluster_id", int(cluster.ID)))
 }
 
+// stopIfDeleted reports whether read must stop because the cluster is
+// deleted. A DELETED cluster leaves the state, and the next plan creates it
+// again. For CLUSTER_DELETED the cluster can be PENDING_DELETE, so it stays
+// in the state until it is DELETED, and a destroy waits for the delete. cl
+// is nil for a call that does not read the cluster.
+func stopIfDeleted(d *schema.ResourceData, cl *model.Cluster, err error) bool {
+	switch {
+	case scylla.IsClusterReadGone(cl, err):
+		d.SetId("")
+		return true
+	case scylla.IsClusterDeletedErr(err):
+		return true
+	}
+	return false
+}
+
 func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
@@ -166,7 +182,7 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 		scylla.ListClusterRequestParams{Type: "CREATE_CLUSTER"},
 	)
 	switch {
-	case scylla.IsDeletedErr(err):
+	case stopIfDeleted(d, nil, err):
 		return nil
 	case err != nil:
 		return diag.Errorf("error reading serverless cluster request: %s", err)
@@ -175,13 +191,19 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 	}
 
 	if reqs[0].Status != "COMPLETED" {
-		if err := c.AwaitClusterRequest(ctx, reqs[0].ID); err != nil {
+		switch err := c.AwaitClusterRequest(ctx, reqs[0].ID); {
+		case stopIfDeleted(d, nil, err):
+			return nil
+		case err != nil:
 			return diag.Errorf("error waiting for serverless cluster: %s", err)
 		}
 	}
 
 	cluster, err := c.GetCluster(ctx, clusterID)
-	if err != nil {
+	switch {
+	case stopIfDeleted(d, cluster, err):
+		return nil
+	case err != nil:
 		return diag.Errorf("error reading serverless cluster: %s", err)
 	}
 

@@ -12,7 +12,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -303,16 +302,14 @@ func TestReadClusterDeleted(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			xfail.Run(t, "CLOUD-5780", func(x *xfail.T) {
-				srv := scyllatest.New(x.T)
-				c := srv.MetaClient(x.T)
-				tt.serve(srv)
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			tt.serve(srv)
 
-				state, diags := providertest.Read(x.T, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
+			state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
 
-				require.False(x, diags.HasError(), "%v", diags)
-				require.Nil(x, state)
-			})
+			require.False(t, diags.HasError(), "%v", diags)
+			require.Nil(t, state)
 		})
 	}
 }
@@ -322,18 +319,16 @@ func TestReadClusterDeleted(t *testing.T) {
 // destroy that timed out still waits for the delete.
 func TestReadClusterDeleteInProgress(t *testing.T) {
 	t.Parallel()
-	xfail.Run(t, "CLOUD-5780", func(x *xfail.T) {
-		srv := scyllatest.New(x.T)
-		c := srv.MetaClient(x.T)
-		serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "COMPLETED"}}, nil)
-		srv.Error(http.MethodGet, clusterPath, "CLUSTER_DELETED")
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "COMPLETED"}}, nil)
+	srv.Error(http.MethodGet, clusterPath, "CLUSTER_DELETED")
 
-		state, diags := providertest.Read(x.T, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
 
-		require.False(x, diags.HasError(), "%v", diags)
-		require.NotNil(x, state)
-		require.Equal(x, "3", state.ID)
-	})
+	require.False(t, diags.HasError(), "%v", diags)
+	require.NotNil(t, state)
+	require.Equal(t, "3", state.ID)
 }
 
 // Only an answer that the cluster is gone removes it from the state. Any
