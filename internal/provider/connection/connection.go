@@ -162,19 +162,14 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 		return diag.Errorf("error reading clusters: %s", err)
 	}
 
-	for _, dc := range dcs {
-		if strings.EqualFold(dc.Name, dcName) {
-			r.ClusterDCID = dc.ID
-			p = c.Meta.ProviderByID(dc.CloudProviderID)
-			if p == nil {
-				return diag.Errorf("unable to find cloud provider with id=%d", dc.CloudProviderID)
-			}
-			break
-		}
-	}
-
-	if r.ClusterDCID == 0 {
+	dc := findDatacenter(dcs, dcName)
+	if dc == nil {
 		return diag.Errorf("unable to find %q datacenter", dcName)
+	}
+	r.ClusterDCID = dc.ID
+	p = c.Meta.ProviderByID(dc.CloudProviderID)
+	if p == nil {
+		return diag.Errorf("unable to find cloud provider with id=%d", dc.CloudProviderID)
 	}
 
 	if !cidrListOK {
@@ -219,6 +214,17 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	s.Set("external_id", conn.ExternalID)
 	s.Set("status", conn.Status)
 	return diag.FromErr(s.Err())
+}
+
+// findDatacenter returns the datacenter of dcs with the name name, in any
+// letter case, or nil.
+func findDatacenter(dcs []model.Datacenter, name string) *model.Datacenter {
+	for i := range dcs {
+		if strings.EqualFold(dcs[i].Name, name) {
+			return &dcs[i]
+		}
+	}
+	return nil
 }
 
 // connectionTypes are the types that the resource supports. The API also has
