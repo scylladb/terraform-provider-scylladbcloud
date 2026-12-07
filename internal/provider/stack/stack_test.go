@@ -27,7 +27,7 @@ func signature(body []byte) string {
 }
 
 // serveWebhook accepts stack events signed with the stack secret.
-func serveWebhook(t testing.TB, srv *scyllatest.Server) {
+func serveWebhook(t *testing.T, srv *scyllatest.Server) {
 	srv.Handle(http.MethodPost, "/", func(r *http.Request, body []byte) scyllatest.Response {
 		user, digest, ok := r.BasicAuth()
 		if !ok || user != stackID || digest != signature(body) {

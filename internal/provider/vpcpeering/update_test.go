@@ -1,7 +1,6 @@
 package vpcpeering
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -26,7 +25,6 @@ func TestUpdateVPCPeering(t *testing.T) {
 		},
 		Start: func(t *testing.T) (any, *scyllatest.Server, *terraform.InstanceState) {
 			srv := scyllatest.New(t)
-			srv.Reply(http.MethodDelete, "/account/1/cluster/7/network/vpc/peer/3", nil)
 			state := providertest.State("pcx-1", map[string]string{
 				"cluster_id":         "7",
 				"datacenter":         "AWS_US_EAST_1",
