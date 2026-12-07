@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a crash and a lost connection when a read fails after create
+```
