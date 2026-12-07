@@ -30,18 +30,7 @@ func State(id string, attrs map[string]string) *terraform.InstanceState {
 // replaces the resource.
 func Apply(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, config map[string]any) (*terraform.InstanceState, diag.Diagnostics) {
 	t.Helper()
-	ctx := context.Background()
-
-	// PlanResourceChange gives CustomizeDiff the raw config through the
-	// state, so the plan state must have it too.
-	raw := rawConfig(t, r, config)
-	planState := &terraform.InstanceState{}
-	if state != nil {
-		planState = state.DeepCopy()
-	}
-	planState.RawConfig = raw
-
-	diff, err := r.Diff(ctx, planState, terraform.NewResourceConfigRaw(config), meta)
+	diff, err := plan(t, r, meta, state, config)
 	if err != nil {
 		t.Fatalf("providertest: plan: %v", err)
 	}
@@ -51,9 +40,27 @@ func Apply(t testing.TB, r *schema.Resource, meta any, state *terraform.Instance
 	if state != nil && diff.RequiresNew() {
 		t.Fatal("providertest: the plan replaces the resource")
 	}
-	diff.RawConfig = raw
+	return r.Apply(context.Background(), state, diff, meta)
+}
 
-	return r.Apply(ctx, state, diff, meta)
+// plan plans config against state, as PlanResourceChange does. The diff has
+// the raw config, as Terraform gives it to Apply.
+func plan(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, config map[string]any) (*terraform.InstanceDiff, error) {
+	t.Helper()
+	// PlanResourceChange gives CustomizeDiff the raw config through the
+	// state, so the plan state must have it too.
+	raw := rawConfig(t, r, config)
+	planState := &terraform.InstanceState{}
+	if state != nil {
+		planState = state.DeepCopy()
+	}
+	planState.RawConfig = raw
+
+	diff, err := r.Diff(context.Background(), planState, terraform.NewResourceConfigRaw(config), meta)
+	if diff != nil {
+		diff.RawConfig = raw
+	}
+	return diff, err
 }
 
 // Read refreshes state. A nil state in the result means that the resource

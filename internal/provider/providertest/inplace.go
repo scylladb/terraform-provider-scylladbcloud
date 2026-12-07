@@ -4,18 +4,15 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"math/big"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/go-cty/cty"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
@@ -65,19 +62,17 @@ func UpdatableFields(fields map[string]*schema.Schema, prefix string) []string {
 // Fixture is one resource in a fake API.
 type Fixture struct {
 	Name string
-	// State returns the state of the resource.
-	State func() *terraform.InstanceState
-	// Config is the config of the same resource. CheckInPlaceFields checks
-	// the fields that Config sets.
-	Config map[string]cty.Value
-	// Serve starts a fake API that has the resource and returns the meta
-	// of the provider for it.
-	Serve func(t testing.TB) (meta any, srv *scyllatest.Server)
+	// Config is the config of the resource, in the form that Apply takes.
+	// CheckInPlaceFields checks the fields that Config sets.
+	Config map[string]any
+	// Start starts a fake API that has the resource. It returns the meta of
+	// the provider, the server and the state of the resource.
+	Start func(t *testing.T) (meta any, srv *scyllatest.Server, state *terraform.InstanceState)
 	// Values has two new values for a field. Give them when the values that
 	// CheckInPlaceFields makes are not valid. Value 1 must not be the old
 	// value. Value 2 must not be value 1. Make value 2 the old value only
 	// for a field that has two values, such as a bool.
-	Values map[string][2]cty.Value
+	Values map[string][2]any
 	// DeleteOnly are the fields that only Delete sends to the API, such as a
 	// backup setting. For these fields, a change to the Delete request is
 	// sufficient. For all other fields, the Update requests must change.
@@ -101,8 +96,7 @@ type Fixture struct {
 // field in BrokenFields, this check must fail. A failure of the fixture or of
 // the plan always fails t. Each field must be set by a fixture.
 //
-// TestFieldsReplaceOrUpdate requires a call in a test function of each
-// resource. That function must not skip.
+// TestFieldsReplaceOrUpdate requires a call of it for each resource.
 func CheckInPlaceFields(t *testing.T, name string, r *schema.Resource, fixtures ...Fixture) {
 	t.Helper()
 
@@ -153,18 +147,18 @@ func CheckInPlaceFields(t *testing.T, name string, r *schema.Resource, fixtures 
 
 // checkField returns why a change to field does not replace the resource and
 // does not reach the API, or "" when it does one of them.
-func checkField(t *testing.T, r *schema.Resource, fx Fixture, field string, old cty.Value) string {
+func checkField(t *testing.T, r *schema.Resource, fx Fixture, field string, old any) string {
 	t.Helper()
 	values, ok := fx.Values[field]
 	if !ok {
-		values = [2]cty.Value{next(t, field, old, 1), next(t, field, old, 2)}
+		values = [2]any{next(t, field, old, 1), next(t, field, old, 2)}
 	}
-	if values[0].RawEquals(old) || values[1].RawEquals(values[0]) {
+	if reflect.DeepEqual(values[0], old) || reflect.DeepEqual(values[1], values[0]) {
 		t.Fatalf("the values of %q are %#v and %#v. Value 1 must not be the old value "+
 			"and value 2 must not be value 1", field, values[0], values[1])
 	}
-	steps := [2][]cty.Value{{values[0]}, {values[1]}}
-	if values[1].RawEquals(old) {
+	steps := [2][]any{{values[0]}, {values[1]}}
+	if reflect.DeepEqual(values[1], old) {
 		steps[1] = values[:]
 	}
 
@@ -215,28 +209,35 @@ type run struct {
 
 // apply changes field to each value in turn, applies each change and deletes
 // the resource. It stops at a change that replaces the resource.
-func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []cty.Value) run {
-	meta, srv := fx.Serve(t)
-	state := fx.State()
+func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []any) run {
+	meta, srv, state := fx.Start(t)
 	start := 0
 	for _, v := range values {
 		start = len(srv.Calls())
-		diff, err := plan(r, state, set(t, fx.Config, field, v), meta)
-		require.NoError(t, err)
-		require.NotNil(t, diff, "a change of %q to %#v plans no change", field, v)
+		config := set(t, fx.Config, strings.Split(field, "."), field, v).(map[string]any)
+		if diags := r.Validate(terraform.NewResourceConfigRaw(config)); diags.HasError() {
+			t.Fatalf("a change of %q to %#v is not valid: %v", field, v, diags)
+		}
+		diff, err := plan(t, r, meta, state, config)
+		if err != nil {
+			t.Fatalf("plan a change of %q to %#v: %v", field, v, err)
+		}
+		if diff == nil || diff.Empty() {
+			t.Fatalf("a change of %q to %#v plans no change", field, v)
+		}
 		if diff.RequiresNew() {
 			return run{replaced: true}
 		}
-		var diags diag.Diagnostics
-		state, diags = r.Apply(context.Background(), state, diff, meta)
+		newState, diags := r.Apply(context.Background(), state, diff, meta)
 		if diags.HasError() {
 			return run{problem: fmt.Sprintf("the update of %q to %#v fails: %v", field, v, diags)}
 		}
+		state = newState
 	}
 	res := run{update: writes(srv.Calls()[start:])}
 
 	start = len(srv.Calls())
-	if _, diags := r.Apply(context.Background(), state, &terraform.InstanceDiff{Destroy: true}, meta); diags.HasError() {
+	if diags := Destroy(t, r, meta, state); diags.HasError() {
 		return run{problem: fmt.Sprintf("the delete after a change to %q fails: %v", field, diags)}
 	}
 	res.delete = writes(srv.Calls()[start:])
@@ -254,120 +255,86 @@ func writes(calls []scyllatest.Call) []string {
 	return out
 }
 
-// plan validates config and plans it against a copy of state, as
-// PlanResourceChange does. Attributes that are not in config are null. The
-// diff has the raw config, as Terraform gives it to Apply.
-func plan(r *schema.Resource, state *terraform.InstanceState, config map[string]cty.Value, meta any) (*terraform.InstanceDiff, error) {
-	block := r.CoreConfigSchema()
-	attrs := map[string]cty.Value{}
-	for name, ty := range block.ImpliedType().AttributeTypes() {
-		if v, ok := config[name]; ok {
-			attrs[name] = v
-		} else {
-			attrs[name] = cty.NullVal(ty)
-		}
-	}
-	value := cty.ObjectVal(attrs)
-	rc := terraform.NewResourceConfigShimmed(value, block)
-	if diags := r.Validate(rc); diags.HasError() {
-		return nil, fmt.Errorf("config is not valid: %v", diags)
-	}
-
-	planState := state.DeepCopy()
-	planState.RawConfig = value
-	diff, err := r.Diff(context.Background(), planState, rc, meta)
-	if diff != nil {
-		diff.RawConfig = value
-	}
-	return diff, err
-}
-
 // lookup returns the value of the field at path in config. ok is false when
-// the value is null.
-func lookup(t testing.TB, config map[string]cty.Value, path string) (cty.Value, bool) {
+// the field is not set.
+func lookup(t testing.TB, config map[string]any, path string) (any, bool) {
 	t.Helper()
-	parts := strings.Split(path, ".")
-	v, ok := config[parts[0]]
-	for _, p := range parts[1:] {
-		if !ok || v.IsNull() {
-			return v, false
+	var v any = config
+	for _, p := range strings.Split(path, ".") {
+		block, ok := onlyBlock(t, path, v)
+		if !ok {
+			return nil, false
 		}
-		v = onlyObject(t, path, v).GetAttr(p)
+		if v = block[p]; v == nil {
+			return nil, false
+		}
 	}
-	return v, ok && !v.IsNull()
+	return v, true
 }
 
-// set returns a copy of config with the field at path set to v.
-func set(t testing.TB, config map[string]cty.Value, path string, v cty.Value) map[string]cty.Value {
+// set returns a copy of in with the field at parts set to v.
+func set(t testing.TB, in any, parts []string, path string, v any) any {
 	t.Helper()
-	parts := strings.Split(path, ".")
-	out := maps.Clone(config)
-	out[parts[0]] = setIn(t, path, out[parts[0]], parts[1:], v)
-	return out
-}
-
-func setIn(t testing.TB, path string, in cty.Value, parts []string, v cty.Value) cty.Value {
 	if len(parts) == 0 {
 		return v
 	}
-	attrs := onlyObject(t, path, in).AsValueMap()
-	attrs[parts[0]] = setIn(t, path, attrs[parts[0]], parts[1:], v)
-	obj := cty.ObjectVal(attrs)
-	switch {
-	case in.Type().IsListType():
-		return cty.ListVal([]cty.Value{obj})
-	case in.Type().IsSetType():
-		return cty.SetVal([]cty.Value{obj})
+	block, ok := onlyBlock(t, path, in)
+	if !ok {
+		t.Fatalf("the config of the fixture has no block for %q", path)
 	}
-	return obj
+	out := maps.Clone(block)
+	out[parts[0]] = set(t, block[parts[0]], parts[1:], path, v)
+	if _, isList := in.([]any); isList {
+		return []any{out}
+	}
+	return out
 }
 
-// onlyObject returns v, or the only element of v if v is a block.
-func onlyObject(t testing.TB, path string, v cty.Value) cty.Value {
+// onlyBlock returns v as a block: v itself, or the only element of a list of
+// blocks. ok is false when v is not a block.
+func onlyBlock(t testing.TB, path string, v any) (block map[string]any, ok bool) {
 	t.Helper()
-	if !v.Type().IsListType() && !v.Type().IsSetType() {
-		return v
+	switch v := v.(type) {
+	case map[string]any:
+		return v, true
+	case []any:
+		if len(v) != 1 {
+			t.Fatalf("the config of a fixture must have one block on the path %s, not %d", path, len(v))
+		}
+		block, ok := v[0].(map[string]any)
+		return block, ok
 	}
-	if v.LengthInt() != 1 {
-		t.Fatalf("the config of a fixture must have one %s block, not %d", path, v.LengthInt())
-	}
-	return v.AsValueSlice()[0]
+	return nil, false
 }
 
 // next returns new value n of a field: a changed string or number, the
-// inverted bool or the old bool, or a list, set or map with one more element.
-func next(t testing.TB, field string, v cty.Value, n int) cty.Value {
+// inverted bool or the old bool, a list with one more element or a map with
+// one more key.
+func next(t testing.TB, field string, v any, n int) any {
 	t.Helper()
-	ty := v.Type()
-	switch {
-	case ty == cty.String:
-		return cty.StringVal(v.AsString() + "-" + strconv.Itoa(n))
-	case ty == cty.Number:
-		step := big.NewFloat(float64(n))
-		if !v.AsBigFloat().IsInt() {
-			step.Quo(step, big.NewFloat(100))
-		}
-		return cty.NumberVal(new(big.Float).Add(v.AsBigFloat(), step))
-	case ty == cty.Bool:
+	switch v := v.(type) {
+	case string:
+		return v + "-" + strconv.Itoa(n)
+	case int:
+		return v + n
+	case float64:
+		return v + float64(n)/100
+	case bool:
 		if n == 1 {
-			return v.Not()
+			return !v
 		}
 		return v
-	case (ty.IsListType() || ty.IsSetType()) && v.LengthInt() > 0 && ty.ElementType().IsPrimitiveType():
-		elems := v.AsValueSlice()
-		elems = append(elems, next(t, field, elems[len(elems)-1], n))
-		if ty.IsListType() {
-			return cty.ListVal(elems)
+	case []any:
+		if len(v) > 0 {
+			if _, isBlock := v[0].(map[string]any); !isBlock {
+				return append(slices.Clone(v), next(t, field, v[len(v)-1], n))
+			}
 		}
-		return cty.SetVal(elems)
-	case ty.IsMapType() && ty.ElementType() == cty.String:
-		m := map[string]cty.Value{}
-		if v.LengthInt() > 0 {
-			m = v.AsValueMap()
-		}
-		m["providertest"] = cty.StringVal(strconv.Itoa(n))
-		return cty.MapVal(m)
+	case map[string]any:
+		out := maps.Clone(v)
+		out["providertest"] = strconv.Itoa(n)
+		return out
 	}
-	t.Fatalf("no new value for %q of type %s. Give two values in Fixture.Values", field, ty.FriendlyName())
-	return cty.NilVal
+	t.Fatalf("no new value for %q, which is %#v. Give two values in Fixture.Values", field, v)
+	return nil
 }
