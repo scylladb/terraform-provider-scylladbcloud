@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/hashicorp/go-cty/cty"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
@@ -26,7 +28,7 @@ func signature(body []byte) string {
 }
 
 // serveWebhook accepts stack events signed with the stack secret.
-func serveWebhook(t *testing.T, srv *scyllatest.Server) {
+func serveWebhook(t testing.TB, srv *scyllatest.Server) {
 	srv.Handle(http.MethodPost, "/", func(r *http.Request, body []byte) scyllatest.Response {
 		user, digest, ok := r.BasicAuth()
 		if !ok || user != stackID || digest != signature(body) {
@@ -92,4 +94,26 @@ func TestStackErrors(t *testing.T) {
 			require.Nil(t, state)
 		})
 	}
+}
+
+func TestUpdateStack(t *testing.T) {
+	t.Parallel()
+
+	providertest.CheckInPlaceFields(t, "scylladbcloud_stack", ResourceStack(), providertest.Fixture{
+		Name: "stack",
+		State: func() *terraform.InstanceState {
+			return providertest.State(stackID, map[string]string{
+				"attributes.%": "1",
+				"attributes.a": "old",
+			})
+		},
+		Config: map[string]cty.Value{
+			"attributes": cty.MapVal(map[string]cty.Value{"a": cty.StringVal("old")}),
+		},
+		Serve: func(t testing.TB) (any, *scyllatest.Server) {
+			srv := scyllatest.New(t)
+			serveWebhook(t, srv)
+			return srv.ClientWithToken(t, stackID+":"+stackSecret), srv
+		},
+	})
 }
