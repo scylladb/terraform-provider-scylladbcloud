@@ -183,6 +183,25 @@ func TestReadFailedCreate(t *testing.T) {
 	}
 }
 
+// A create request that ends with a status other than COMPLETED or FAILED
+// fails the read, and Read does not read the cluster.
+func TestReadCreateEndsWithoutCompleting(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodGet, "/account/1/cluster/3/request", []model.ClusterRequest{testCreateRequest("IN_PROGRESS")})
+	srv.Reply(http.MethodGet, "/account/1/cluster/request/9", testCreateRequest("CANCELLED"))
+	d := testClusterData(t)
+	d.SetId("3")
+
+	diags := resourceClusterRead(context.Background(), d, srv.Client(t))
+
+	require.True(t, diags.HasError())
+	require.Equal(t,
+		"create of cluster 3 did not complete: cluster request ID 9 ended with status CANCELLED (CREATE_CLUSTER at 30%): Not enough capacity",
+		diags[0].Summary)
+	require.Empty(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/3"))
+}
+
 // An imported cluster has only its ID in state. Delete needs the name, so
 // Read of a failed create takes it from the cluster list.
 func TestReadFailedCreateOfImportedCluster(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -16,9 +15,9 @@ import (
 const DefaultPollInterval = 10 * time.Second
 
 // WaitClusterRequestEnd returns the cluster request once it has ended, with
-// status COMPLETED or FAILED. It returns an error only when it cannot get the
-// end status: an API error, a timeout or an unknown status. It checks the
-// request at once, then every PollInterval.
+// status COMPLETED, FAILED, NOT_AUTOMATED or CANCELLED. It returns an error
+// only when it cannot get the end status: an API error, a timeout or an
+// unknown status. It checks the request at once, then every PollInterval.
 func (c *Client) WaitClusterRequestEnd(ctx context.Context, requestID int64) (model.ClusterRequest, error) {
 	t := time.NewTicker(c.PollInterval)
 	defer t.Stop()
@@ -30,9 +29,9 @@ func (c *Client) WaitClusterRequestEnd(ctx context.Context, requestID int64) (mo
 		}
 
 		switch {
-		case r.Completed(), r.Failed():
+		case r.Ended():
 			return r, nil
-		case strings.EqualFold(r.Status, "QUEUED"), strings.EqualFold(r.Status, "IN_PROGRESS"):
+		case r.Open():
 		default:
 			return r, fmt.Errorf("cluster request ID %d has unknown status %q", r.ID, r.Status)
 		}
@@ -47,17 +46,13 @@ func (c *Client) WaitClusterRequestEnd(ctx context.Context, requestID int64) (mo
 }
 
 // AwaitClusterRequest returns once the cluster request has completed, or an
-// error once it has failed.
+// error once it has ended with an other status.
 func (c *Client) AwaitClusterRequest(ctx context.Context, requestID int64) error {
 	r, err := c.WaitClusterRequestEnd(ctx, requestID)
 	if err != nil {
 		return err
 	}
-	if r.Failed() {
-		return fmt.Errorf("cluster request ID %d failed (%s at %d%%): %s",
-			r.ID, r.RequestType, r.ProgressPercent, r.ProgressDescription)
-	}
-	return nil
+	return r.Err()
 }
 
 // ErrNoDeleteRequest means that a cluster has no DELETE_CLUSTER request.

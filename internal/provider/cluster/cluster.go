@@ -1235,6 +1235,9 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 		if r.Failed() {
 			return failedCreateDiags(ctx, scyllaClient, d, r)
 		}
+		if err := r.Err(); err != nil {
+			return diag.Errorf("create of cluster %d did not complete: %s", clusterID, err)
+		}
 	}
 
 	cluster, err := scyllaClient.GetCluster(ctx, clusterID)

@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -114,6 +115,36 @@ func (r ClusterRequest) Failed() bool { return strings.EqualFold(r.Status, "FAIL
 // Open reports whether the request is QUEUED or IN_PROGRESS.
 func (r ClusterRequest) Open() bool {
 	return strings.EqualFold(r.Status, "QUEUED") || strings.EqualFold(r.Status, "IN_PROGRESS")
+}
+
+// NotAutomated reports whether the API sent the request to support instead
+// of doing it.
+func (r ClusterRequest) NotAutomated() bool { return strings.EqualFold(r.Status, "NOT_AUTOMATED") }
+
+// Cancelled reports whether the request was cancelled.
+func (r ClusterRequest) Cancelled() bool { return strings.EqualFold(r.Status, "CANCELLED") }
+
+// Ended reports whether the request has an end status.
+func (r ClusterRequest) Ended() bool {
+	return r.Completed() || r.Failed() || r.NotAutomated() || r.Cancelled()
+}
+
+// Err returns nil for a completed request, else an error with the status of
+// the request. Use it only on an ended request.
+func (r ClusterRequest) Err() error {
+	switch {
+	case r.Completed():
+		return nil
+	case r.Failed():
+		return fmt.Errorf("cluster request ID %d failed (%s at %d%%): %s",
+			r.ID, r.RequestType, r.ProgressPercent, r.ProgressDescription)
+	}
+	err := fmt.Errorf("cluster request ID %d ended with status %s (%s at %d%%)",
+		r.ID, r.Status, r.RequestType, r.ProgressPercent)
+	if r.ProgressDescription != "" {
+		return fmt.Errorf("%w: %s", err, r.ProgressDescription)
+	}
+	return err
 }
 
 // Encryption-at-rest key providers. The scylla-prefixed ones denote a
