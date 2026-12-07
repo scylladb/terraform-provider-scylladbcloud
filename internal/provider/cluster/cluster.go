@@ -1735,19 +1735,8 @@ func resourceClusterDelete(ctx context.Context, d *schema.ResourceData, meta int
 
 	backupRetentionDays := d.Get("backup_retention_days").(int)
 
-	r, err := c.DeleteCluster(ctx, clusterID, name.(string), backupRetentionDays)
-	if err != nil {
-		if scylla.IsDeletedErr(err) {
-			return nil // cluster was already deleted
-		}
+	if err := c.DeleteClusterAndWait(ctx, clusterID, name.(string), backupRetentionDays); err != nil {
 		return diag.Errorf("failed to delete the cluster: %s", err)
-	}
-
-	if !strings.EqualFold(r.Status, "QUEUED") && !strings.EqualFold(r.Status, "IN_PROGRESS") && !strings.EqualFold(r.Status, "COMPLETED") {
-		return diag.Errorf(
-			"delete cluster returned unknown status %q for the cluster request %d for the cluster %d",
-			r.Status, r.ID, clusterID,
-		)
 	}
 
 	return nil

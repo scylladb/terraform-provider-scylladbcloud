@@ -345,7 +345,7 @@ func (c *Client) CreateAllowlistRule(ctx context.Context, clusterID int64, addre
 func (c *Client) DeleteAllowlistRule(ctx context.Context, clusterID, ruleID int64) error {
 	path := fmt.Sprintf("/account/%d/cluster/%d/network/firewall/allowed/%d", c.AccountID, clusterID, ruleID)
 
-	return c.delete(ctx, path)
+	return c.delete(ctx, path, nil)
 }
 
 func (c *Client) ListDataCenters(ctx context.Context, clusterID int64) ([]model.Datacenter, error) {
@@ -417,10 +417,17 @@ func (c *Client) GetClusterVPCPeering(ctx context.Context, clusterID, peerID int
 	return &result, nil
 }
 
-func (c *Client) DeleteClusterVPCPeering(ctx context.Context, clusterID, peerID int64) error {
+// DeleteClusterVPCPeering queues the delete of the VPC peering and returns
+// the cluster request that deletes it.
+func (c *Client) DeleteClusterVPCPeering(ctx context.Context, clusterID, peerID int64) (*model.ClusterRequest, error) {
+	var result model.ClusterRequest
+
 	path := fmt.Sprintf("/account/%d/cluster/%d/network/vpc/peer/%d", c.AccountID, clusterID, peerID)
 
-	return c.delete(ctx, path)
+	if err := c.delete(ctx, path, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // CreateClusterConnection returns the ID of the new connection. It does not
@@ -477,7 +484,7 @@ func (c *Client) UpdateClusterConnections(ctx context.Context, clusterID, connec
 func (c *Client) DeleteClusterConnection(ctx context.Context, clusterID, connectionID int64) error {
 	path := fmt.Sprintf("/account/%d/cluster/%d/network/vpc/connection/%d", c.AccountID, clusterID, connectionID)
 
-	return c.delete(ctx, path)
+	return c.delete(ctx, path, nil)
 }
 
 func fix_sf3112(c *model.ClusterConnectionInformation) {

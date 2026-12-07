@@ -102,7 +102,7 @@ func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.ClusterSummary
 		deletingConnections []int64
 	)
 	for _, p := range peerings {
-		if err := c.DeleteClusterVPCPeering(ctx, cl.ID, p.ID); err != nil {
+		if _, err := c.DeleteClusterVPCPeering(ctx, cl.ID, p.ID); err != nil {
 			errs = append(errs, fmt.Errorf("cannot delete VPC peering %d: %w", p.ID, err))
 			continue
 		}
@@ -137,10 +137,8 @@ func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.ClusterSummary
 
 // awaitVPCPeeringDeleted waits until the API says that the VPC peering is
 // gone or DELETED. After the delete, the API answers 041141 "VPC peering
-// connection not found". A peering delete runs as a cluster request, and the
-// delete call does not return its ID. The wait reads the peering, not the
-// open requests of the cluster: a new cluster has housekeeping requests,
-// such as CQL_SSL_CERT_CHECK, that can stay QUEUED for a long time.
+// connection not found". The wait reads the peering, because a check after
+// destroy does not know the ID of the delete request.
 func awaitVPCPeeringDeleted(ctx context.Context, c *scylla.Client, clusterID, peeringID int64) error {
 	t := time.NewTicker(c.PollInterval)
 	defer t.Stop()

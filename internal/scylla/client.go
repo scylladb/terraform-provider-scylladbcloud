@@ -271,8 +271,8 @@ func (c *Client) patch(ctx context.Context, path string, requestBody, resultType
 	return c.retryCall(ctx, c.Retry, http.MethodPatch, path, requestBody, resultType)
 }
 
-func (c *Client) delete(ctx context.Context, path string) error {
-	return c.retryCall(ctx, c.Retry, http.MethodDelete, path, nil, nil)
+func (c *Client) delete(ctx context.Context, path string, resultType interface{}) error {
+	return c.retryCall(ctx, c.Retry, http.MethodDelete, path, nil, resultType)
 }
 
 func (c *Client) put(ctx context.Context, path string, requestBody, resultType interface{}) error {

@@ -17,7 +17,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 // The API only queues a peering delete. Destroy waits until the delete
@@ -53,24 +52,22 @@ func TestVPCPeeringDeleteWaits(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			xfail.Run(t, "CLOUD-5783", func(x *xfail.T) {
-				srv := scyllatest.New(x.T)
-				srv.Sequence(http.MethodDelete, peerPath, tt.deleted)
-				if tt.polls != nil {
-					srv.Sequence(http.MethodGet, requestPath, tt.polls...)
-				}
-				state := providertest.State("pcx-1", map[string]string{"cluster_id": "3", "vpc_peering_id": "9"})
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodDelete, peerPath, tt.deleted)
+			if tt.polls != nil {
+				srv.Sequence(http.MethodGet, requestPath, tt.polls...)
+			}
+			state := providertest.State("pcx-1", map[string]string{"cluster_id": "3", "vpc_peering_id": "9"})
 
-				diags := providertest.Destroy(x.T, ResourceVPCPeering(), srv.Client(x.T), state)
+			diags := providertest.Destroy(t, ResourceVPCPeering(), srv.Client(t), state)
 
-				if tt.wantErr == "" {
-					require.False(x, diags.HasError(), "%v", diags)
-				} else {
-					require.True(x, diags.HasError())
-					require.Contains(x, diags[0].Summary, tt.wantErr)
-				}
-				require.Len(x, srv.CallsTo(http.MethodGet, requestPath), len(tt.polls))
-			})
+			if tt.wantErr == "" {
+				require.False(t, diags.HasError(), "%v", diags)
+			} else {
+				require.True(t, diags.HasError())
+				require.Contains(t, diags[0].Summary, tt.wantErr)
+			}
+			require.Len(t, srv.CallsTo(http.MethodGet, requestPath), len(tt.polls))
 		})
 	}
 }

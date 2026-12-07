@@ -12,7 +12,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -450,16 +449,12 @@ func TestDeleteCluster(t *testing.T) {
 		wantErr string
 	}{
 		{name: "already deleted", reply: scyllatest.Response{Error: "040001"}},
-		{
-			name:    "unknown request status",
-			reply:   scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "FAILED"}},
-			wantErr: `delete cluster returned unknown status "FAILED" for the cluster request 30 for the cluster 3`,
-		},
 		{name: "API error", reply: scyllatest.Response{Error: "040802"}, wantErr: "failed to delete the cluster"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			srv := scyllatest.New(t)
+			srv.Reply(http.MethodGet, clusterPath+"/request", []model.ClusterRequest{})
 			srv.Sequence(http.MethodPost, clusterPath+"/delete", tt.reply)
 			state := providertest.State("3", map[string]string{"name": "cluster-3", "backup_retention_days": "7"})
 
@@ -482,20 +477,18 @@ func TestDeleteCluster(t *testing.T) {
 // so that the cluster is gone when destroy returns.
 func TestDeleteClusterWaits(t *testing.T) {
 	t.Parallel()
-	xfail.Run(t, "CLOUD-5783", func(x *xfail.T) {
-		const requestPath = "/account/1/cluster/request/30"
-		srv := scyllatest.New(x.T)
-		srv.Reply(http.MethodGet, clusterPath+"/request", []model.ClusterRequest{})
-		srv.Reply(http.MethodPost, clusterPath+"/delete", model.ClusterRequest{ID: 30, Status: "QUEUED"})
-		srv.Sequence(http.MethodGet, requestPath,
-			scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "IN_PROGRESS"}},
-			scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "COMPLETED"}},
-		)
-		state := providertest.State("3", map[string]string{"name": "cluster-3"})
+	const requestPath = "/account/1/cluster/request/30"
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodGet, clusterPath+"/request", []model.ClusterRequest{})
+	srv.Reply(http.MethodPost, clusterPath+"/delete", model.ClusterRequest{ID: 30, Status: "QUEUED"})
+	srv.Sequence(http.MethodGet, requestPath,
+		scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "IN_PROGRESS"}},
+		scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "COMPLETED"}},
+	)
+	state := providertest.State("3", map[string]string{"name": "cluster-3"})
 
-		diags := providertest.Destroy(x.T, ResourceCluster(), srv.Client(x.T), state)
+	diags := providertest.Destroy(t, ResourceCluster(), srv.Client(t), state)
 
-		require.False(x, diags.HasError(), "%v", diags)
-		require.Len(x, srv.CallsTo(http.MethodGet, requestPath), 2)
-	})
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Len(t, srv.CallsTo(http.MethodGet, requestPath), 2)
 }

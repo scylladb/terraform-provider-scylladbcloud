@@ -3,11 +3,10 @@
 package acctest
 
 import (
-	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -209,35 +208,23 @@ func checkClusterDestroyed(ctx context.Context, c *scylla.Client, s *terraform.S
 }
 
 // awaitClusterDeleted returns once the API confirms that the cluster is
-// deleted. Delete does not wait until the cluster is gone (CLOUD-5783), so
-// the cluster can still exist when the check starts. It then waits for the
-// delete request to complete.
+// deleted. When the cluster still exists, for example after a destroy that
+// timed out, it waits for the delete request to complete.
 func awaitClusterDeleted(ctx context.Context, c *scylla.Client, id int64) error {
-	reqs, err := c.ListClusterRequest(ctx, id, scylla.ListClusterRequestParams{Type: "DELETE_CLUSTER"})
-	switch {
-	case isGone(err):
-		return nil
-	case err != nil:
-		// Any other error, such as a 5xx or an expired token, does not
-		// show that the cluster is gone. A leaked cluster costs money.
-		return fmt.Errorf("cannot confirm that cluster %d is destroyed: %w", id, err)
-	case len(reqs) == 0:
-		return fmt.Errorf("cluster %d still exists, no delete request was sent", id)
-	}
-
-	last := slices.MaxFunc(reqs, func(a, b model.ClusterRequest) int { return cmp.Compare(a.ID, b.ID) })
 	// A delete that stalls must fail this check with the cluster ID, not
 	// wait until go test stops the whole run.
 	ctx, cancel := context.WithTimeout(ctx, deleteWaitTimeout)
 	defer cancel()
-	switch err := c.AwaitClusterRequest(ctx, last.ID); {
-	case isGone(err):
-		// The delete ended while the check waited.
+	switch err := c.AwaitClusterDeleted(ctx, id); {
+	case err == nil, isGone(err):
 		return nil
-	case err != nil:
+	case errors.Is(err, scylla.ErrNoDeleteRequest):
+		return fmt.Errorf("cluster %d still exists, no delete request was sent", id)
+	default:
+		// Any other error, such as a 5xx or an expired token, does not
+		// show that the cluster is gone. A leaked cluster costs money.
 		return fmt.Errorf("cannot confirm that cluster %d is destroyed: %w", id, err)
 	}
-	return nil
 }
 
 // isGone reports whether err is an API answer that the object does not exist.

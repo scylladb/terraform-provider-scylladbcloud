@@ -69,7 +69,6 @@ func CheckVPCPeeringDeleted(t testing.TB, clusterID, peeringID *int64) resource.
 		if err != nil {
 			return err
 		}
-		// Delete does not wait for the delete request of the peering.
 		ctx, cancel := context.WithTimeout(t.Context(), deleteWaitTimeout)
 		defer cancel()
 		if err := awaitVPCPeeringDeleted(ctx, c, *clusterID, *peeringID); err != nil {
