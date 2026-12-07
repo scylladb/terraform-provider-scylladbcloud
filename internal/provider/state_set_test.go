@@ -39,7 +39,8 @@ func TestStateSetErrorsAreChecked(t *testing.T) {
 }
 
 // discardedStateSets returns the calls to Set on a *schema.ResourceData
-// parameter whose result is discarded, as a statement or into "_".
+// parameter and to schemautils.Set whose result is discarded, as a
+// statement or into "_".
 func discardedStateSets(f *ast.File) []token.Pos {
 	var found []token.Pos
 	for _, decl := range f.Decls {
@@ -118,5 +119,5 @@ func isStateSet(e ast.Expr, params map[string]bool) bool {
 		return false
 	}
 	recv, ok := sel.X.(*ast.Ident)
-	return ok && params[recv.Name]
+	return ok && (params[recv.Name] || recv.Name == "schemautils")
 }
