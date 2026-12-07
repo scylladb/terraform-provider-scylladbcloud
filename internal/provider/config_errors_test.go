@@ -8,6 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
@@ -15,8 +16,8 @@ import (
 // The tests in this file plan invalid configurations with the real Terraform
 // binary and check the error that the user sees. They run without TF_ACC and
 // create nothing. The fake API serves only the deployment metadata and the
-// account ID, which the provider loads when it starts. A plan that calls the
-// API for anything else fails the test.
+// account ID, which the provider loads when it starts, and the routes of api.
+// A plan that calls the API for anything else fails the test.
 
 // clusterBody is a valid Standard cluster. A test case replaces or adds
 // arguments in it.
@@ -45,6 +46,8 @@ type configCase struct {
 	// xfail is the ticket that adds the missing check. The case runs with
 	// xfail.Run: it must fail until the ticket is done.
 	xfail string
+	// api adds routes to the fake API.
+	api func(s *scyllatest.Server)
 }
 
 func clusterConfig(body string) string {
@@ -59,6 +62,9 @@ func runConfigCases(t *testing.T, cases []configCase) {
 			srv := scyllatest.New(t)
 			srv.ServeMeta()
 			srv.Reply(http.MethodGet, "/account/default", map[string]int64{"accountId": scyllatest.AccountID})
+			if tc.api != nil {
+				tc.api(srv)
+			}
 
 			providerArgs := tc.providerArgs
 			if providerArgs == "" {
@@ -111,6 +117,17 @@ func TestClusterConfigErrors(t *testing.T) {
       min_gb             = 100
       target_utilization = 0.9
     }
+  }
+`)},
+		{name: "valid standard cluster with disk, version and zones", api: serveZones, config: clusterConfig(clusterBody + `
+  node_disk_size        = 468
+  scylla_version        = "2025.2.0"
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az1"]
+`)},
+		{name: "valid x cloud cluster with AWS instance types", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_types = ["i4i.large", "i4i.xlarge"]
   }
 `)},
 		{name: "valid x cloud cluster with instance types", config: clusterConfig(scalingBody + `
@@ -298,12 +315,59 @@ func TestConnectionConfigErrors(t *testing.T) {
 	})
 }
 
+// serveZones answers the AWS cloud account 7 of ScyllaDB and its zones
+// use1-az1 and use1-az4.
+func serveZones(s *scyllatest.Server) {
+	s.Reply(http.MethodGet, fmt.Sprintf("/account/%d/cloud-account", scyllatest.AccountID), []model.CloudAccount{
+		{ID: 7, CloudProviderID: scyllatest.AWSProviderID, Owner: "Scylla", State: "ACTIVE"},
+	})
+	s.ServeZones(7, "use1-az1", "use1-az4")
+}
+
+// serveDatacenters answers the datacenters of cluster 1: AWS_US_EAST_1.
+func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }
+
 // The provider accepts these invalid values at plan, and only the API
 // rejects them at apply. Each case states the error that the plan must give:
 // the error output names the invalid value or argument.
 func TestMissingConfigChecks(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
+		{name: "unknown cloud", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  cloud = "ORACLE"
+`), err: `ORACLE`},
+		{name: "unknown region", xfail: "CLOUD-5786", config: clusterConfig(`
+  name      = "invalid"
+  region    = "mars-north-1"
+  node_type = "i4i.large"
+  min_nodes = 3
+`), err: `mars-north-1`},
+		{name: "unknown node_type", xfail: "CLOUD-5786", config: clusterConfig(`
+  name      = "invalid"
+  region    = "us-east-1"
+  node_type = "x9.huge"
+  min_nodes = 3
+`), err: `x9.huge`},
+		{name: "node_disk_size not of node_type", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  node_disk_size = 1
+`), err: `"i4i.large" for "node_type" and 1 for "node_disk_size"`},
+		{name: "unknown scylla_version", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
+  scylla_version = "1.0.0"
+`), err: `1.0.0`},
+		{name: "unknown scaling instance family", xfail: "CLOUD-5786", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["z9"]
+  }
+`), err: `z9`},
+		{name: "unknown scaling instance type", xfail: "CLOUD-5786", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_types = ["z9.large"]
+  }
+`), err: `z9.large`},
+		{name: "unknown availability zone", xfail: "CLOUD-5786", api: serveZones, config: clusterConfig(clusterBody + `
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`), err: `use1-az9`},
 		{name: "unknown user_api_interface", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
   user_api_interface = "MONGODB"
 `), err: `MONGODB`},
@@ -346,7 +410,7 @@ func TestMissingConfigChecks(t *testing.T) {
   }
 }
 `, err: `AWS_CARRIER_PIGEON`},
-		{name: "unknown connection datacenter", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
+		{name: "unknown connection datacenter", xfail: "CLOUD-5786", api: serveDatacenters, config: `resource "scylladbcloud_cluster_connection" "test" {
   cluster_id = 1
   datacenter = "MARS_NORTH_1"
   cidrlist   = ["10.1.0.0/16"]
