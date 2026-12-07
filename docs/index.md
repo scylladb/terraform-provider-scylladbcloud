@@ -102,7 +102,11 @@ resource "scylladbcloud_cluster" "xcloud" {
 The provider supports horizontal scaling (scale-out and scale-in) via the `min_nodes` attribute:
 
 - **Scale-out:** Increase `min_nodes` to add nodes to your cluster.
-- **Scale-in:** Decrease `min_nodes` to remove nodes from your cluster. Note that scale-in may fail if there is not enough disk space on the remaining nodes to hold the data. In this case, retry later after reducing data volume or waiting for compaction to complete.
+- **Scale-in:** Decrease `min_nodes` to remove nodes from your cluster. Scale-in can fail if the remaining nodes do not have enough disk space for the data. In this case, reduce the data or wait for compaction to complete, then try again.
+
+The API does not do some resizes automatically. It sends them to ScyllaDB Cloud support, for example when scale-in is disabled, when the cluster has the maximum number of nodes, or when the storage is not sufficient for a scale-in. The apply then fails with an error that gives the resize request ID and the reason from the API. Contact support about that request. While the request waits for support, the provider does not send a resize to the same size again. A resize to another size goes through. To send the same resize again, ask support to close or cancel the request.
+
+When a resize request ends and does not complete (failed, cancelled or sent to support), the state keeps the old `min_nodes`, so the next plan shows the change again.
 
 ## Availability Zones
 
