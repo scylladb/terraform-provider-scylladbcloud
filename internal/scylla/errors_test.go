@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
 func TestIsEncryptionDisabledErr(t *testing.T) {
@@ -41,6 +43,12 @@ func TestIsDeletedErrors(t *testing.T) {
 	require.False(t, IsClusterConnectionDeletedErr(&APIError{Code: "083001"}))
 	require.True(t, IsDeletedErr(wrap(&APIError{Code: "040001"})))
 	require.False(t, IsDeletedErr(&APIError{Code: "040002"}))
+	require.True(t, IsClusterReadGone(nil, wrap(&APIError{Code: "040001"})))
+	require.False(t, IsClusterReadGone(nil, wrap(&APIError{Message: "CLUSTER_DELETED"})))
+	require.True(t, IsClusterReadGone(&model.Cluster{Status: "DELETED"}, nil))
+	require.False(t, IsClusterReadGone(&model.Cluster{Status: "ACTIVE"}, nil))
+	require.False(t, IsClusterReadGone(nil, &APIError{Code: "040023"}))
+	require.False(t, IsClusterReadGone(nil, nil))
 }
 
 func TestIsEncryptionAtRestUnavailableErr(t *testing.T) {
