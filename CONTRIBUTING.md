@@ -76,7 +76,15 @@ checks each rule before asking for review. The reviewer checks them again.
    old state.
 3. **No ForceNew means a real Update.** Each field is ForceNew, or Update
    sends the new value to the API. An Update that does nothing or always
-   fails is a bug.
+   fails is a bug. `providertest.CheckInPlaceFields` checks this in the
+   unit tests of each resource. It changes each field without ForceNew to
+   two new values. The plans must replace the resource, or Update must send
+   different requests for the two values. Only a field in
+   `Fixture.DeleteOnly`, such as `backup_retention_days`, can reach the API
+   in Delete instead. Each such field must be in the config of a fixture.
+   The check does not add or remove a whole block. The known bugs are in
+   `providertest.BrokenFields`, and their check must fail. When a fix makes
+   a field in that list pass, remove the field from the list.
 4. **The docs say when a change replaces the resource.** Put it in the
    field's `Description`.
 5. **Gone on the server means gone from state.** When the API says that the
