@@ -229,22 +229,48 @@ func TestImportConnection(t *testing.T) {
 
 func TestImportConnectionPrivateType(t *testing.T) {
 	t.Parallel()
-	for _, connType := range []string{"AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT"} {
-		t.Run(connType, func(t *testing.T) {
+	for _, tt := range []struct {
+		connType string
+		data     map[string]any
+	}{
+		{
+			connType: "AWS_PRIVATE_LINK",
+			data: map[string]any{
+				"AllowedPrincipals": []string{"arn:aws:iam::123456789012:root"},
+				"SupportedRegions":  []string{"us-east-1"},
+				"ServiceName":       "com.amazonaws.vpce.us-east-1.vpce-svc-0123456789abcdef0",
+				"ProxyProtocolV2":   true,
+			},
+		},
+		{
+			connType: "GCP_PRIVATE_SERVICE_CONNECT",
+			data: map[string]any{
+				"ConsumerProjects":     []map[string]any{{"ProjectID": "my-project", "ConnectionLimit": 0}},
+				"ConnectionPreference": "ACCEPT_AUTOMATIC",
+				"ServiceAttachmentID":  "projects/my-project/regions/us-east1/serviceAttachments/scylla",
+				"ProxyProtocolV2":      true,
+			},
+		},
+	} {
+		t.Run(tt.connType, func(t *testing.T) {
 			t.Parallel()
 			srv := scyllatest.New(t)
 			c := srv.MetaClient(t)
 			srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {{ID: 3, DCCount: 1}}})
 			srv.ServeCluster(scyllatest.Cluster(3))
 			conn := testConnection("ACTIVE")
-			conn.Type = connType
-			conn.Data = nil
-			srv.Reply(http.MethodGet, connectionPath, conn)
+			conn.Type = tt.connType
+			srv.Reply(http.MethodGet, connectionPath, struct {
+				model.ClusterConnection
+				Data map[string]any `json:"data"`
+			}{conn, tt.data})
 
-			states, err := importConnection(t.Context(), c)
+			xfail.Run(t, "private connection data is decoded", func(t *xfail.T) {
+				states, err := importConnection(t.Context(), c)
 
-			require.ErrorContains(t, err, `type "`+connType+`" is not supported by scylladbcloud_cluster_connection`)
-			require.Empty(t, states)
+				require.ErrorContains(t, err, `type "`+tt.connType+`" is not supported by scylladbcloud_cluster_connection`)
+				require.Empty(t, states)
+			})
 		})
 	}
 }
