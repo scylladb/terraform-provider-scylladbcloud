@@ -273,6 +273,26 @@ func TestConnectionConfigErrors(t *testing.T) {
   }
 }
 `, err: `data keys must be lowercase: RamArn`},
+		{name: "type AWS_PRIVATE_LINK", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "AWS_US_EAST_1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "AWS_PRIVATE_LINK"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `type "AWS_PRIVATE_LINK" is not supported by scylladbcloud_cluster_connection`},
+		{name: "type GCP_PRIVATE_SERVICE_CONNECT", config: `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = 1
+  datacenter = "GCP_US_EAST1"
+  cidrlist   = ["10.1.0.0/16"]
+  type       = "GCP_PRIVATE_SERVICE_CONNECT"
+  data = {
+    tgwid = "tgw-1"
+  }
+}
+`, err: `type "GCP_PRIVATE_SERVICE_CONNECT" is not supported by scylladbcloud_cluster_connection`},
 	})
 }
 
