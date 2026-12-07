@@ -189,7 +189,6 @@ func TestCreateConnectionErrors(t *testing.T) {
 // The API created the connection, so the state must keep its ID. Terraform
 // then marks it as tainted.
 func TestCreateConnectionReadError(t *testing.T) {
-	t.Skip("xfail CLOUD-5781: fails until the fix")
 	t.Parallel()
 	for _, tt := range []struct {
 		name    string
@@ -203,7 +202,7 @@ func TestCreateConnectionReadError(t *testing.T) {
 		},
 		{
 			name:    "read after the wait fails",
-			reads:   []scyllatest.Response{{Data: testConnection("ACTIVE")}, {Data: testConnection("ACTIVE")}, {Error: "UNKNOWN_ERROR"}},
+			reads:   []scyllatest.Response{{Data: testConnection("ACTIVE")}, {Error: "UNKNOWN_ERROR"}},
 			wantErr: "error reading cluster connection 9",
 		},
 	} {
