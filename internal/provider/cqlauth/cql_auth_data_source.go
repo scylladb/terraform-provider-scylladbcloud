@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
@@ -104,13 +105,13 @@ func dataSourceCQLAuthRead(ctx context.Context, d *schema.ResourceData, meta int
 	}
 
 	d.SetId(seeds)
-	_ = d.Set("cluster_name", cluster.ClusterName)
-	_ = d.Set("datacenter", dc.Name)
-	_ = d.Set("username", conn.Credentials.Username)
-	_ = d.Set("password", conn.Credentials.Password)
-	_ = d.Set("seeds", seeds)
-
-	return nil
+	s := schemautils.NewSetter(d)
+	s.Set("cluster_name", cluster.ClusterName)
+	s.Set("datacenter", dc.Name)
+	s.Set("username", conn.Credentials.Username)
+	s.Set("password", conn.Credentials.Password)
+	s.Set("seeds", seeds)
+	return diag.FromErr(s.Err())
 }
 
 func getSeeds(dns bool, dc *model.DatacenterConnection, conn *model.ClusterConnectionInformation) (string, error) {
