@@ -147,6 +147,16 @@ func (r ClusterRequest) Err() error {
 	return err
 }
 
+// ManualProcessingReason returns the reason why the API sent a resize
+// request to support, or "" if the request body does not give one.
+func (r ClusterRequest) ManualProcessingReason() string {
+	var b struct {
+		Reason string `json:"manual_processing_reason"`
+	}
+	_ = json.Unmarshal([]byte(r.RequestBody), &b)
+	return b.Reason
+}
+
 // Encryption-at-rest key providers. The scylla-prefixed ones denote a
 // service-managed key, the bare ones a customer-managed key created in the
 // ScyllaDB Cloud portal.

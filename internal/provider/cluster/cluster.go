@@ -1558,7 +1558,8 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 	oldMinNodes, newMinNodes := oldMinNodesI.(int), newMinNodesI.(int)
 
 	// While the update checks whether to resize, a failure changes nothing in
-	// the cloud, so keepMinNodes keeps min_nodes from the state. The SDK
+	// the cloud, so keepMinNodes keeps min_nodes from the state. It does the
+	// same for a resize request that ended and did not complete. The SDK
 	// stores the planned values of a failed update, and the read keeps a
 	// min_nodes below the node count, so a failed scale-in would never be
 	// planned again. The other planned values are stored as usual: for
@@ -1615,10 +1616,6 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 		return keepMinNodes(noActiveNodeDiag(cluster.ID))
 	}
 
-	// The API can save the resize request and still answer with an error,
-	// so from here on a failure stores the planned min_nodes, as before.
-	// Keeping the old value would plan the resize again and could send it
-	// twice.
 	curNodesCount := len(model.NodesByStatus(cluster.Nodes, "ACTIVE"))
 
 	if newMinNodes == curNodesCount {
@@ -1636,6 +1633,10 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 		"new_min_nodes":   newMinNodes,
 	})
 
+	// The API can save the resize request and still answer with an error.
+	// So if the resize call or the wait fails, the update stores the planned
+	// min_nodes, as before. Keeping the old value would plan the resize
+	// again and could send it twice.
 	resizeRequest, err := scyllaClient.ResizeCluster(
 		ctx,
 		cluster.ID,
@@ -1647,14 +1648,53 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 		return diag.Errorf("error resizing cluster: %s", err)
 	}
 
-	if err := scyllaClient.AwaitClusterRequest(ctx, resizeRequest.ID); err != nil {
+	r, err := scyllaClient.WaitClusterRequestEnd(ctx, resizeRequest.ID)
+	if err != nil {
 		return diag.Errorf(
 			"failed waiting for the cluster resize with ID %d for the cluster %d: %s",
 			resizeRequest.ID, cluster.ID, err,
 		)
 	}
 
-	return resourceClusterRead(ctx, d, meta)
+	if r.Completed() {
+		return resourceClusterRead(ctx, d, meta)
+	}
+	return keepMinNodes(resizeEndedDiag(cluster.ID, r, oldMinNodes, newMinNodes))
+}
+
+// resizeEndedDiag is the error for a resize request r that ended and did not
+// complete.
+func resizeEndedDiag(clusterID int64, r model.ClusterRequest, oldMinNodes, newMinNodes int) diag.Diagnostics {
+	if r.NotAutomated() {
+		return supportResizeDiag(clusterID, r, oldMinNodes, newMinNodes)
+	}
+	detail := fmt.Sprintf("The state keeps min_nodes = %d. Until the cluster has %d nodes, each apply sends the resize again.",
+		oldMinNodes, newMinNodes)
+	if r.ProgressDescription != "" {
+		detail = "The API reports: " + r.ProgressDescription + "\n\n" + detail
+	}
+	return diag.Diagnostics{{
+		Severity: diag.Error,
+		Summary:  fmt.Sprintf("Resize request %d of cluster %d ended with status %s", r.ID, clusterID, r.Status),
+		Detail:   detail,
+	}}
+}
+
+// supportResizeDiag is the error for a resize request r that the API sent to
+// support instead of doing it.
+func supportResizeDiag(clusterID int64, r model.ClusterRequest, oldMinNodes, newMinNodes int) diag.Diagnostics {
+	detail := "The API did not resize the cluster (status NOT_AUTOMATED)."
+	if reason := r.ManualProcessingReason(); reason != "" {
+		detail += fmt.Sprintf(" Self-service does not allow this resize (%s).", reason)
+	}
+	detail += fmt.Sprintf(" Contact ScyllaDB Cloud support about request %d.\n\n"+
+		"The state keeps min_nodes = %d. Until the cluster has %d nodes, each apply sends the resize again.",
+		r.ID, oldMinNodes, newMinNodes)
+	return diag.Diagnostics{{
+		Severity: diag.Error,
+		Summary:  fmt.Sprintf("The API sent resize request %d of cluster %d to ScyllaDB Cloud support", r.ID, clusterID),
+		Detail:   detail,
+	}}
 }
 
 func resourceClusterUpdateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *scylla.Client) diag.Diagnostics {

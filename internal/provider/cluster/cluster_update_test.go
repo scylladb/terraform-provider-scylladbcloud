@@ -208,9 +208,6 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.resizeStatus != "" {
-				t.Skip("xfail CLOUD-5779: fails until the fix")
-			}
 			t.Parallel()
 
 			var (
