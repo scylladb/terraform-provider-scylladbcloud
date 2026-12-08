@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a refresh that fails when the cluster was deleted outside Terraform
+```
