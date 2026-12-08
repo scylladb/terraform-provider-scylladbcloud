@@ -23,7 +23,7 @@ import (
 // done. When a fix makes a field ForceNew or sends it in Update, remove the
 // field from this list.
 var BrokenFields = map[string][]string{
-	"scylladbcloud_cluster_connection": {"cluster_id", "data"},
+	"scylladbcloud_cluster_connection": {"data"},
 	"scylladbcloud_serverless_cluster": {"cluster_id", "enable_dns"},
 }
 
