@@ -33,14 +33,32 @@ func ResourceClusterConnection() *schema.Resource {
 		CreateContext: resourceClusterConnectionCreate,
 		ReadContext: func(ctx context.Context, data *schema.ResourceData, i interface{}) diag.Diagnostics {
 			err := resourceClusterConnectionRead(ctx, data, i)
-			if err != nil {
-				if errors.Is(err, errNotFound) {
-					data.SetId("")
-					return nil
-				}
+			switch {
+			case err == nil:
+				return nil
+			case errors.Is(err, errClusterDeleting):
+				return diag.Diagnostics{{
+					Severity: diag.Warning,
+					Summary:  fmt.Sprintf("The delete of cluster %d of cluster connection %s is in progress", data.Get("cluster_id").(int), data.Id()),
+					Detail:   "Terraform keeps the connection in the state until the delete of the cluster is complete.",
+				}}
+			case errors.Is(err, errClusterDeleted):
+				w := diag.Diagnostics{{
+					Severity: diag.Warning,
+					Summary:  fmt.Sprintf("Cluster %d of cluster connection %s is deleted", data.Get("cluster_id").(int), data.Id()),
+					Detail: "Terraform removed the connection from the state, but did not delete the connection. " +
+						"If another cluster uses the same network, the connection can still exist. " +
+						"To manage it, set cluster_id and datacenter in the configuration to that cluster and its datacenter, " +
+						"and then import the connection by its ID. Or delete it through that cluster.",
+				}}
+				data.SetId("")
+				return w
+			case errors.Is(err, errNotFound):
+				data.SetId("")
+				return nil
+			default:
 				return diag.FromErr(err)
 			}
-			return nil
 		},
 		UpdateContext: resourceClusterConnectionUpdate,
 		DeleteContext: resourceClusterConnectionDelete,
@@ -232,7 +250,15 @@ func validateConnectionType(v any, _ cty.Path) diag.Diagnostics {
 	return diag.FromErr(checkConnectionType(connType))
 }
 
-var errNotFound = errors.New("not found")
+var (
+	errNotFound = errors.New("not found")
+
+	// errClusterDeleted and errClusterDeleting do not show that the
+	// connection is gone. A cluster delete keeps the connections of a network
+	// region that another cluster uses, and of a region whose delete failed.
+	errClusterDeleted  = errors.New("cluster is deleted")
+	errClusterDeleting = errors.New("cluster delete is in progress")
+)
 
 func resourceClusterConnectionRead(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	var (
@@ -255,12 +281,6 @@ func resourceClusterConnectionRead(ctx context.Context, d *schema.ResourceData, 
 	cluster, connection, err := findConnection(ctx, c, clusterID, connectionID)
 	if err != nil {
 		return err
-	}
-	if connection == nil {
-		return errors.Join(errNotFound, errors.New("error reading cluster connection"))
-	}
-	if cluster == nil {
-		return errors.Join(errNotFound, errors.New("error reading cluster"))
 	}
 
 	for id := range cluster.Datacenters {
@@ -404,10 +424,13 @@ func waitForClusterConnection(ctx context.Context, c *scylla.Client, clusterID, 
 func findConnection(ctx context.Context, c *scylla.Client, clusterID, connectionID int64) (cluster *model.Cluster, connection *model.ClusterConnection, err error) {
 	if clusterID != 0 {
 		cluster, err = c.GetCluster(ctx, clusterID)
-		if err != nil {
-			if scylla.IsNotFound(err) {
-				return nil, nil, nil
-			}
+		switch {
+		case scylla.IsNotFound(err) || scylla.IsClusterReadGone(cluster, err):
+			return nil, nil, fmt.Errorf("%w: cluster %d", errClusterDeleted, clusterID)
+		case scylla.IsClusterDeletedErr(err):
+			// CLUSTER_DELETED also comes while the cluster is PENDING_DELETE.
+			return nil, nil, fmt.Errorf("%w: cluster %d", errClusterDeleting, clusterID)
+		case err != nil:
 			return nil, nil, fmt.Errorf("error reading cluster %d: %s", clusterID, err)
 		}
 

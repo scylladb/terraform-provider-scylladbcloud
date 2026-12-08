@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
@@ -358,39 +359,95 @@ func TestReadConnectionGone(t *testing.T) {
 	}
 }
 
-// The API answers CLUSTER_DELETED while the cluster is PENDING_DELETE and
-// 040001 when it is DELETED.
+// The API answers 040001 or status DELETED for a DELETED cluster. Read
+// removes the connection, and warns that the connection can still exist in a
+// network that another cluster uses.
 func TestReadConnectionClusterDeleted(t *testing.T) {
 	t.Parallel()
-	for _, code := range []string{"CLUSTER_DELETED", "040001"} {
-		t.Run(code, func(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		serve func(*scyllatest.Server)
+	}{
+		{name: "not found", serve: func(srv *scyllatest.Server) {
+			srv.Fail(http.MethodGet, "/account/1/cluster/3", http.StatusNotFound, "NOT_FOUND")
+		}},
+		{name: "040001", serve: func(srv *scyllatest.Server) {
+			srv.Error(http.MethodGet, "/account/1/cluster/3", "040001")
+		}},
+		{name: "status DELETED", serve: func(srv *scyllatest.Server) {
+			cl := scyllatest.Cluster(3)
+			cl.Status = "DELETED"
+			srv.ServeCluster(cl)
+			srv.Reply(http.MethodGet, connectionPath, testConnection("ACTIVE"))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			xfail.Run(t, "CLOUD-6166", func(t *xfail.T) {
-				srv := scyllatest.New(t.T)
-				c := srv.MetaClient(t.T)
-				srv.Error(http.MethodGet, "/account/1/cluster/3", code)
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			tt.serve(srv)
 
-				state, diags := providertest.Read(t.T, ResourceClusterConnection(), c,
-					providertest.State("9", map[string]string{"cluster_id": "3"}))
+			state, diags := providertest.Read(t, ResourceClusterConnection(), c,
+				providertest.State("9", map[string]string{"cluster_id": "3"}))
 
-				require.False(t, diags.HasError(), "%v", diags)
-				require.Nil(t, state)
-			})
+			require.False(t, diags.HasError(), "%v", diags)
+			require.Nil(t, state)
+			require.Len(t, diags, 1)
+			require.Equal(t, diag.Warning, diags[0].Severity)
+			require.Equal(t, "Cluster 3 of cluster connection 9 is deleted", diags[0].Summary)
 		})
 	}
 }
 
-func TestReadConnectionAPIError(t *testing.T) {
+// The API answers CLUSTER_DELETED also while the cluster is PENDING_DELETE.
+// The delete of the cluster can keep the connection, so read keeps it in the
+// state and warns.
+func TestReadConnectionClusterDeleting(t *testing.T) {
 	t.Parallel()
 	srv := scyllatest.New(t)
-	srv.ServeCluster(scyllatest.Cluster(3))
-	srv.Error(http.MethodGet, connectionPath, "082003")
+	srv.Error(http.MethodGet, "/account/1/cluster/3", "CLUSTER_DELETED")
 
-	_, diags := providertest.Read(t, ResourceClusterConnection(), srv.MetaClient(t),
-		providertest.State("9", map[string]string{"cluster_id": "3"}))
+	state, diags := providertest.Read(t, ResourceClusterConnection(), srv.MetaClient(t),
+		providertest.State("9", map[string]string{"cluster_id": "3", "name": "tgw"}))
 
-	require.True(t, diags.HasError())
-	require.Contains(t, diags[0].Summary, "error reading cluster connection 9")
+	require.False(t, diags.HasError(), "%v", diags)
+	require.NotNil(t, state)
+	require.Equal(t, "9", state.ID)
+	require.Equal(t, "tgw", state.Attributes["name"])
+	require.Len(t, diags, 1)
+	require.Equal(t, diag.Warning, diags[0].Severity)
+	require.Contains(t, diags[0].Summary, "The delete of cluster 3 of cluster connection 9 is in progress")
+}
+
+// Other errors do not show that the connection is gone, so read fails and
+// the connection stays in the state.
+func TestReadConnectionAPIError(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		serve   func(*scyllatest.Server)
+		wantErr string
+	}{
+		{name: "cluster", wantErr: "error reading cluster 3", serve: func(srv *scyllatest.Server) {
+			srv.Error(http.MethodGet, "/account/1/cluster/3", "UNKNOWN_ERROR")
+		}},
+		{name: "connection", wantErr: "error reading cluster connection 9", serve: func(srv *scyllatest.Server) {
+			srv.ServeCluster(scyllatest.Cluster(3))
+			srv.Error(http.MethodGet, connectionPath, "082003")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			tt.serve(srv)
+
+			_, diags := providertest.Read(t, ResourceClusterConnection(), srv.MetaClient(t),
+				providertest.State("9", map[string]string{"cluster_id": "3"}))
+
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+		})
+	}
 }
 
 func TestUpdateConnection(t *testing.T) {
