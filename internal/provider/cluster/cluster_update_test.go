@@ -121,7 +121,9 @@ func TestResourceClusterUpdateMinNodesInstance(t *testing.T) {
 // once six nodes are ACTIVE. A failed check that decides whether to resize
 // keeps 6. An error of the resize call stores 3: the API can save the request
 // and still answer with an error, and planning the resize again could send it
-// twice. The same apply raises backup_retention_days from 0, which the update
+// twice. A resize request that ends and does not complete keeps 6: the API
+// sends some resizes to support (NOT_AUTOMATED), and it can cancel or fail a
+// resize. The same apply raises backup_retention_days from 0, which the update
 // stores without an API call and the delete reads from the state. Every failed
 // update must store the new value: with 0 in the state, a destroy after it
 // would delete the backups at once.
@@ -143,7 +145,12 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 		// failList fails the list of IN_PROGRESS requests that the update
 		// waits on.
 		failList bool
-		wantErr  string
+		// resizeStatus is the end status of the resize request. "" fails
+		// the resize call.
+		resizeStatus string
+		wantErr      string
+		// wantDetails are parts of the error detail.
+		wantDetails []string
 		// wantMinNodes is min_nodes in the state after the failed update.
 		wantMinNodes string
 		wantResizes  int32
@@ -164,6 +171,37 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 			active:       true,
 			wantErr:      "error resizing cluster",
 			wantMinNodes: "3",
+			wantResizes:  1,
+		},
+		{
+			name:         "the API sends the resize to support",
+			active:       true,
+			resizeStatus: "NOT_AUTOMATED",
+			wantErr:      "The API sent resize request 12 of cluster 42 to ScyllaDB Cloud support",
+			wantDetails: []string{
+				"Self-service does not allow this resize (resizing by scale in).",
+				"Contact ScyllaDB Cloud support about request 12.",
+				"The state keeps min_nodes = 6.",
+			},
+			wantMinNodes: "6",
+			wantResizes:  1,
+		},
+		{
+			name:         "the resize is cancelled",
+			active:       true,
+			resizeStatus: "CANCELLED",
+			wantErr:      "Resize request 12 of cluster 42 ended with status CANCELLED",
+			wantDetails:  []string{"The API reports: Not enough disk space", "The state keeps min_nodes = 6."},
+			wantMinNodes: "6",
+			wantResizes:  1,
+		},
+		{
+			name:         "the resize fails",
+			active:       true,
+			resizeStatus: "FAILED",
+			wantErr:      "Resize request 12 of cluster 42 ended with status FAILED",
+			wantDetails:  []string{"The API reports: Not enough disk space", "The state keeps min_nodes = 6."},
+			wantMinNodes: "6",
 			wantResizes:  1,
 		},
 	}
@@ -187,9 +225,12 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 
 				switch r.Method + " " + r.URL.Path {
 				case "GET /account/7/cluster/42/request":
-					// The read reads the create request, and the update waits
-					// until no request is IN_PROGRESS.
+					// The read reads the create request. The update waits
+					// until no request is IN_PROGRESS, and it reads the earlier
+					// resize requests: there are none.
 					switch {
+					case r.URL.Query().Get("type") == "RESIZE_CLUSTER_V3":
+						_, _ = w.Write([]byte(`{"data":[]}`))
 					case r.URL.Query().Get("status") != "IN_PROGRESS":
 						_, _ = w.Write([]byte(`{"data":[{"id":11,"status":"COMPLETED"}]}`))
 					case tt.failList:
@@ -213,9 +254,22 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 					_, _ = w.Write([]byte(`{"error":"041201"}`))
 				case "POST /account/7/cluster/42/resize":
 					resizes.Add(1)
+					if tt.resizeStatus != "" {
+						_, _ = w.Write([]byte(`{"data":{"id":12,"status":"QUEUED","requestType":"RESIZE_CLUSTER_V3"}}`))
+						return
+					}
 					// The general resize error, which the API also sends after
 					// it saved the request. It answers with status 200.
 					_, _ = w.Write([]byte(`{"error":"041002"}`))
+				case "GET /account/7/cluster/request/12":
+					// The API gives the reason for support in the body, and the
+					// reason for other ends in the progress description.
+					body, description := `{}`, "Not enough disk space"
+					if tt.resizeStatus == "NOT_AUTOMATED" {
+						body, description = `{"processor":"support","manual_processing_reason":"resizing by scale in"}`, ""
+					}
+					_, _ = fmt.Fprintf(w, `{"data":{"id":12,"status":%q,"requestType":"RESIZE_CLUSTER_V3",`+
+						`"requestBody":%q,"progressDescription":%q}}`, tt.resizeStatus, body, description)
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 				}
@@ -281,13 +335,17 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 
 			state, diags = ResourceCluster().Apply(t.Context(), state, diff, client)
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
 			require.Equal(t, tt.wantMinNodes, state.Attributes["min_nodes"])
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+			for _, want := range tt.wantDetails {
+				require.Contains(t, diags[0].Detail, want)
+			}
 			require.Equal(t, strconv.Itoa(retentionDays), state.Attributes["backup_retention_days"])
 			require.Equal(t, tt.wantResizes, resizes.Load())
 
-			// A sent resize is the API's to carry out.
-			if tt.wantResizes > 0 {
+			// The API can still carry out a resize that it answered with an
+			// error.
+			if tt.wantResizes > 0 && tt.resizeStatus == "" {
 				return
 			}
 

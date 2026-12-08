@@ -1,0 +1,11 @@
+```release-note:bug
+resource/scylladbcloud_cluster: Fix a failed resize that saved the new `min_nodes`, so the next plan showed no changes
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster: Fix a new support ticket on each apply while a resize waits for support
+```
+
+```release-note:enhancement
+resource/scylladbcloud_cluster: Show the request ID and the reason when the API sends a resize to support
+```
