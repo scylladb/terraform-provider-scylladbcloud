@@ -265,6 +265,14 @@ func TestClusterConfigErrors(t *testing.T) {
   alternator_write_isolation = "sometimes"
 `)},
 
+		// The create does not send an empty cidr_block.
+		{name: "empty cidr_block", config: clusterConfig(clusterBody + `
+  cidr_block = ""
+`)},
+		{name: "cidr_block not a CIDR", config: clusterConfig(clusterBody + `
+  cidr_block = "10.0.1.0"
+`), err: `expected "cidr_block" to be a valid CIDR Value, got 10.0.1.0: invalid CIDR address: 10.0.1.0`},
+
 		{name: "key_id with encryption off", config: clusterConfig(clusterBody + `
   encryption_at_rest {
     enabled = false
@@ -378,6 +386,52 @@ func TestProviderConfigErrors(t *testing.T) {
 	})
 }
 
+// The API stores an IP address as /32, so the create does not find a rule
+// for an IP address without a prefix length.
+func TestAllowlistRuleConfigErrors(t *testing.T) {
+	t.Parallel()
+	const rule = `resource "scylladbcloud_allowlist_rule" "test" {
+  cluster_id = 1
+  cidr_block = %q
+}
+`
+	runConfigCases(t, []configCase{
+		{name: "one IP address", config: fmt.Sprintf(rule, "10.0.1.5/32")},
+		{
+			name:   "IP address without a prefix length",
+			config: fmt.Sprintf(rule, "10.0.1.5"),
+			err:    `expected "cidr_block" to be a valid CIDR Value, got 10.0.1.5: invalid CIDR address: 10.0.1.5`,
+		},
+	})
+}
+
+func TestVPCPeeringConfigErrors(t *testing.T) {
+	t.Parallel()
+	const peering = `resource "scylladbcloud_vpc_peering" "test" {
+  cluster_id       = 1
+  datacenter       = "AWS_US_EAST_1"
+  peer_vpc_id      = "vpc-1"
+  peer_cidr_blocks = %s
+  peer_region      = "us-east-1"
+  peer_account_id  = "123456789012"
+}
+`
+	runConfigCases(t, []configCase{
+		// The API splits the list at commas.
+		{name: "CIDR blocks joined with a comma", config: fmt.Sprintf(peering, `["10.1.0.0/16,10.2.0.0/16"]`)},
+		{
+			name:   "peer_cidr_blocks not a CIDR",
+			config: fmt.Sprintf(peering, `["10.1.0.0/16", "10.2.0.0"]`),
+			err:    `expected "peer_cidr_blocks" to be a CIDR block, got "10.2.0.0"`,
+		},
+		{
+			name:   "part after a comma not a CIDR",
+			config: fmt.Sprintf(peering, `["10.1.0.0/16, 10.2.0.0/16"]`),
+			err:    `expected "peer_cidr_blocks" to be a CIDR block, got " 10.2.0.0/16"`,
+		},
+	})
+}
+
 func TestCQLAuthConfigErrors(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
@@ -443,23 +497,6 @@ func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }
 func TestMissingConfigChecks(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
-		{name: "cluster cidr_block not a CIDR", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  cidr_block = "10.0.1.0"
-`), err: `10.0.1.0`},
-		{name: "allowlist cidr_block not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_allowlist_rule" "test" {
-  cluster_id = 1
-  cidr_block = "10.0.1.0"
-}
-`, err: `10.0.1.0`},
-		{name: "vpc peering peer_cidr_blocks not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_vpc_peering" "test" {
-  cluster_id       = 1
-  datacenter       = "AWS_US_EAST_1"
-  peer_vpc_id      = "vpc-1"
-  peer_cidr_blocks = ["10.1.0.0"]
-  peer_region      = "us-east-1"
-  peer_account_id  = "123456789012"
-}
-`, err: `10.1.0.0`},
 		{name: "unknown connection type", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
   cluster_id = 1
   datacenter = "AWS_US_EAST_1"

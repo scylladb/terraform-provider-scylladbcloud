@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 const (
@@ -24,6 +26,22 @@ const (
 	vpcPeeringRetryDelay      = 5 * time.Second
 	vpcPeeringRetryMinTimeout = 3 * time.Second
 )
+
+// validatePeerCIDRBlock checks an item of peer_cidr_blocks as the API does:
+// it splits the joined items at commas and parses each non-empty part as a
+// CIDR block.
+func validatePeerCIDRBlock(v any, k string) ([]string, []error) {
+	s, _ := v.(string)
+	for part := range strings.SplitSeq(s, ",") {
+		if part == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(part); err != nil {
+			return nil, []error{fmt.Errorf("expected %q to be a CIDR block, got %q", k, part)}
+		}
+	}
+	return nil, nil
+}
 
 func ResourceVPCPeering() *schema.Resource {
 	return &schema.Resource{
@@ -84,7 +102,8 @@ func ResourceVPCPeering() *schema.Resource {
 				MinItems:    1,
 				Type:        schema.TypeList,
 				Elem: &schema.Schema{
-					Type: schema.TypeString,
+					Type:             schema.TypeString,
+					ValidateDiagFunc: validation.ToDiagFunc(validatePeerCIDRBlock),
 				},
 			},
 			"peer_region": {

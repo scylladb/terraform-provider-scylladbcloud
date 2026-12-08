@@ -916,11 +916,12 @@ func ResourceCluster() *schema.Resource {
 				Set:         schema.HashString,
 			},
 			"cidr_block": {
-				Description: "The CIDR block for the cluster network.",
-				Optional:    true,
-				Computed:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
+				Description:      "The CIDR block for the cluster network, for example `172.31.0.0/16`.",
+				Optional:         true,
+				Computed:         true,
+				ForceNew:         true,
+				Type:             schema.TypeString,
+				ValidateDiagFunc: validation.ToDiagFunc(emptyOr(validation.IsCIDR)),
 			},
 			"scylla_version": {
 				Description: "Scylla version. The latest version will be used by default.",
