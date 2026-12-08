@@ -41,7 +41,7 @@ Authentication token can be provided by using the `SCYLLADB_CLOUD_TOKEN` environ
 ### Optional
 
 - `endpoint` (String) URL of the Scylla Cloud endpoint.
-- `metadata` (Boolean) Whether to preload deployment metadata for the provider.
+- `metadata` (Boolean, Deprecated) Whether to load the deployment metadata and the account ID when the provider starts. Keep the default. Version 2.0.0 removes this argument.
 - `token` (String, Sensitive) Bearer token used to authenticate with the API.
 - `trace` (String) Internal correlation ID attached to every ScyllaDB Cloud API call. It can be set with SCYLLADB_CLOUD_TRACE and is normally supplied by ScyllaDB Cloud tooling. A random ID is generated when unset.
 

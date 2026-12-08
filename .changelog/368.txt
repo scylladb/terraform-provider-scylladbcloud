@@ -1,0 +1,7 @@
+```release-note:bug
+provider: Fix a crash with `metadata = false`: resources and data sources now return an error
+```
+
+```release-note:note
+provider: The `metadata` argument is deprecated, and version 2.0.0 removes it
+```

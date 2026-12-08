@@ -30,7 +30,7 @@ func State(id string, attrs map[string]string) *terraform.InstanceState {
 // replaces the resource.
 func Apply(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, config map[string]any) (*terraform.InstanceState, diag.Diagnostics) {
 	t.Helper()
-	diff, err := plan(t, r, meta, state, config)
+	diff, err := Plan(t, r, meta, state, config)
 	if err != nil {
 		t.Fatalf("providertest: plan: %v", err)
 	}
@@ -43,9 +43,9 @@ func Apply(t testing.TB, r *schema.Resource, meta any, state *terraform.Instance
 	return r.Apply(context.Background(), state, diff, meta)
 }
 
-// plan plans config against state, as PlanResourceChange does. The diff has
+// Plan plans config against state, as PlanResourceChange does. The diff has
 // the raw config, as Terraform gives it to Apply.
-func plan(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, config map[string]any) (*terraform.InstanceDiff, error) {
+func Plan(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, config map[string]any) (*terraform.InstanceDiff, error) {
 	t.Helper()
 	// PlanResourceChange gives CustomizeDiff the raw config through the
 	// state, so the plan state must have it too.

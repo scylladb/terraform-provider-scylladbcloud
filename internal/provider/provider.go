@@ -62,10 +62,12 @@ func New(context.Context) *schema.Provider {
 				Description: "Bearer token used to authenticate with the API.",
 			},
 			"metadata": {
-				Type:        schema.TypeBool,
-				Optional:    true,
-				Default:     true,
-				Description: "Whether to preload deployment metadata for the provider.",
+				Type:     schema.TypeBool,
+				Optional: true,
+				Default:  true,
+				Description: "Whether to load the deployment metadata and the account ID when the provider starts. " +
+					"Keep the default. Version 2.0.0 removes this argument.",
+				Deprecated: `"metadata" is deprecated, and version 2.0.0 removes it. Remove it from the provider configuration.`,
 			},
 			"trace": {
 				Type:     schema.TypeString,
@@ -93,17 +95,19 @@ func New(context.Context) *schema.Provider {
 		},
 
 		DataSourcesMap: map[string]*schema.Resource{
-			"scylladbcloud_cql_auth":          cqlauth.DataSourceCQLAuth(),
-			"scylladbcloud_serverless_bundle": serverless.DataSourceServerlessBundle(),
+			"scylladbcloud_cql_auth":          requireMetadataDataSource(cqlauth.DataSourceCQLAuth()),
+			"scylladbcloud_serverless_bundle": requireMetadataDataSource(serverless.DataSourceServerlessBundle()),
 		},
 
 		ResourcesMap: map[string]*schema.Resource{
-			"scylladbcloud_cluster":            cluster.ResourceCluster(),
-			"scylladbcloud_allowlist_rule":     allowlistrule.ResourceAllowlistRule(),
-			"scylladbcloud_vpc_peering":        vpcpeering.ResourceVPCPeering(),
-			"scylladbcloud_serverless_cluster": serverless.ResourceServerlessCluster(),
-			"scylladbcloud_cluster_connection": connection.ResourceClusterConnection(),
-			"scylladbcloud_stack":              stack.ResourceStack(),
+			"scylladbcloud_cluster":            requireMetadata(cluster.ResourceCluster()),
+			"scylladbcloud_allowlist_rule":     requireMetadata(allowlistrule.ResourceAllowlistRule()),
+			"scylladbcloud_vpc_peering":        requireMetadata(vpcpeering.ResourceVPCPeering()),
+			"scylladbcloud_serverless_cluster": requireMetadata(serverless.ResourceServerlessCluster()),
+			"scylladbcloud_cluster_connection": requireMetadata(connection.ResourceClusterConnection()),
+			// The internal Stacks automation uses this resource with
+			// metadata = false. It sends no request with the account ID.
+			"scylladbcloud_stack": stack.ResourceStack(),
 		},
 	}
 

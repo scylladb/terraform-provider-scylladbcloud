@@ -485,12 +485,9 @@ func resourceVPCPeeringCustomizeDiff(ctx context.Context, d *schema.ResourceDiff
 		return errors.New(`"peer_cidr_blocks" is required when "peer_region" is known only at apply time`)
 	}
 
-	// The default CIDR blocks come with the deployment metadata, and the
-	// create and the read need it too.
+	// The default CIDR blocks come with the deployment metadata. The provider
+	// checks that it has the metadata before this function runs.
 	c := meta.(*scylla.Client)
-	if c.Meta == nil {
-		return errors.New(`VPC peerings need the deployment metadata: set "metadata" to true in the provider configuration`)
-	}
 
 	region := strings.ToLower(d.Get("peer_region").(string))
 

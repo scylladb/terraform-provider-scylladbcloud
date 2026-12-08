@@ -838,33 +838,6 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 	}
 }
 
-// TestResourceVPCPeeringPlanWithoutMetadata plans a peering without
-// peer_cidr_blocks with a provider that sets metadata to false, so it has no
-// default CIDR blocks.
-func TestResourceVPCPeeringPlanWithoutMetadata(t *testing.T) {
-	t.Parallel()
-
-	client := newTestClient(t, newNoAPI(t))
-	client.Meta = nil
-
-	var (
-		prior  = cty.NullVal(peeringType())
-		config = testPeering(testConfig(cty.StringVal("us-central1"), cty.NullVal(cty.List(cty.String))))
-	)
-
-	resp, err := testProviderServer(client).PlanResourceChange(t.Context(), &tfprotov5.PlanResourceChangeRequest{
-		TypeName:         testResourceType,
-		PriorState:       encode(t, prior),
-		ProposedNewState: encode(t, proposedNewState(prior, config)),
-		Config:           encode(t, config),
-	})
-	require.NoError(t, err)
-
-	require.Len(t, resp.Diagnostics, 1)
-	require.Equal(t, tfprotov5.DiagnosticSeverityError, resp.Diagnostics[0].Severity)
-	require.Equal(t, `VPC peerings need the deployment metadata: set "metadata" to true in the provider configuration`, resp.Diagnostics[0].Summary)
-}
-
 // TestResourceVPCPeeringRefresh refreshes through the provider server, which
 // applies DiffSuppressOnRefresh.
 func TestResourceVPCPeeringRefresh(t *testing.T) {
