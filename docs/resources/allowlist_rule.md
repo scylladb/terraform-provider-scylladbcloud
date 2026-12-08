@@ -29,7 +29,7 @@ output "scylladbcloud_allowlist_rule_id" {
 ### Required
 
 - `cidr_block` (String) Allowlisted CIDR block
-- `cluster_id` (Number) Cluster ID
+- `cluster_id` (Number) Cluster ID. Changing it replaces the rule.
 
 ### Optional
 
