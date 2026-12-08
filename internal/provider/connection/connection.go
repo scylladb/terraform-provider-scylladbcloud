@@ -76,8 +76,9 @@ func ResourceClusterConnection() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"cluster_id": {
-				Description: "Cluster ID",
+				Description: "Cluster ID. Changing it replaces the connection.",
 				Required:    true,
+				ForceNew:    true,
 				Type:        schema.TypeInt,
 			},
 			"datacenter": {

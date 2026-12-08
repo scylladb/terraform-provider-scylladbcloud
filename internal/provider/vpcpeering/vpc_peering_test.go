@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
@@ -834,6 +835,80 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 			if tt.prior != nil && !tt.wantReplace {
 				require.True(t, prior.RawEquals(planned), "unexpected change:\nprior   %#v\nplanned %#v", prior, planned)
 			}
+		})
+	}
+}
+
+// Peerings made before the API stored allow_cql, and peerings made without
+// it, have false. A configuration without allow_cql must not replace them.
+func TestResourceVPCPeeringPlanAllowCQLNotSet(t *testing.T) {
+	t.Parallel()
+
+	for _, allow := range []bool{true, false} {
+		t.Run(fmt.Sprint(allow), func(t *testing.T) {
+			t.Parallel()
+			state := testPeering(with(testState("us-east-1", "192.168.0.0/16"), "allow_cql", cty.BoolVal(allow)))
+			config := testPeering(with(testConfig(cty.StringVal("us-east-1"), cidrList("192.168.0.0/16")), "allow_cql", cty.NullVal(cty.Bool)))
+
+			planned, replace, _, diags := planPeering(t, testCloudAWS, state, config, false)
+
+			require.Empty(t, diags)
+			require.False(t, replace, "the plan replaces the peering")
+			require.True(t, state.RawEquals(planned), "unexpected change:\nprior   %#v\nplanned %#v", state, planned)
+		})
+	}
+}
+
+// A new peering allows CQL if the configuration does not set allow_cql. The
+// API takes an omitted flag as false, so the provider must send true.
+func TestResourceVPCPeeringCreateAllowCQL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config map[string]any
+		want   bool
+	}{
+		{name: "not set", want: true},
+		{name: "true", config: map[string]any{"allow_cql": true}, want: true},
+		{name: "false", config: map[string]any{"allow_cql": false}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var sent model.VPCPeeringRequest
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /account/7/cluster/42/dcs":
+					_, _ = fmt.Fprintf(w, `{"data":{"dataCenters":[{"id":5,"Name":"DC1","CloudProviderID":%d}]}}`, testCloudAWS)
+				case "POST /account/7/cluster/42/network/vpc/peer":
+					if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+						t.Errorf("decode create request: %v", err)
+					}
+					_, _ = w.Write([]byte(`{"data":{"id":9,"externalId":"pcx-1"}}`))
+				case "GET /account/7/cluster/42/network/vpc/peer/9":
+					_, _ = w.Write([]byte(`{"data":{"id":9,"externalId":"pcx-1"}}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			config := map[string]any{
+				"cluster_id":       42,
+				"datacenter":       "DC1",
+				"peer_vpc_id":      "vpc-1",
+				"peer_region":      "us-east-1",
+				"peer_account_id":  "123",
+				"peer_cidr_blocks": []any{"192.168.0.0/16"},
+			}
+			maps.Copy(config, tt.config)
+
+			_, diags := providertest.Apply(t, ResourceVPCPeering(), newTestClient(t, srv), nil, config)
+
+			require.False(t, diags.HasError(), "diags: %v", diags)
+			require.Equal(t, tt.want, sent.AllowCQL)
 		})
 	}
 }

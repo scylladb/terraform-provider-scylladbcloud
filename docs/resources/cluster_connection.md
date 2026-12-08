@@ -37,7 +37,7 @@ output "scylladbcloud_cluster_connection_id" {
 ### Required
 
 - `cidrlist` (List of String) List of CIDRs to route to the cluster connection
-- `cluster_id` (Number) Cluster ID
+- `cluster_id` (Number) Cluster ID. Changing it replaces the connection.
 - `data` (Map of String) Connection Data
 - `datacenter` (String) Cluster datacenter name
 - `type` (String) Connection Type. Changing it replaces the connection. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.

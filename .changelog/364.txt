@@ -1,0 +1,11 @@
+```release-note:bug
+resource/scylladbcloud_allowlist_rule: Fix a change of `cluster_id`, which now replaces the rule
+```
+
+```release-note:bug
+resource/scylladbcloud_vpc_peering: Fix a change of `allow_cql`, which now replaces the peering
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a change of `cluster_id`, which now replaces the connection
+```

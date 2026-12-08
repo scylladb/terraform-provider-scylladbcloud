@@ -14,6 +14,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
@@ -28,7 +29,6 @@ func ResourceVPCPeering() *schema.Resource {
 	return &schema.Resource{
 		CreateContext: resourceVPCPeeringCreate,
 		ReadContext:   resourceVPCPeeringRead,
-		UpdateContext: resourceVPCPeeringUpdate,
 		DeleteContext: resourceVPCPeeringDelete,
 
 		Importer: &schema.ResourceImporter{
@@ -37,11 +37,13 @@ func ResourceVPCPeering() *schema.Resource {
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(vpcPeeringRetryTimeout),
+			// Unused, as every change replaces the peering. It stays so
+			// that configurations that set it stay valid.
 			Update: schema.DefaultTimeout(vpcPeeringRetryTimeout),
 			Delete: schema.DefaultTimeout(vpcPeeringDeleteTimeout),
 		},
 
-		CustomizeDiff: resourceVPCPeeringCustomizeDiff,
+		CustomizeDiff: customdiff.All(planAllowCQL, resourceVPCPeeringCustomizeDiff),
 
 		SchemaVersion: 1,
 
@@ -100,16 +102,14 @@ func ResourceVPCPeering() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"allow_cql": {
-				Description: "Whether to allow CQL traffic",
+				Description: "Whether to allow CQL traffic. A new peering allows it if the configuration does not set this argument. Changing it replaces the peering.",
 				Optional:    true,
-				Type:        schema.TypeBool,
-				// NOTE(rjeczalik): ForceNew is commented out here, otherwise
-				// internal provider validate fails due to all the attrs
-				// being ForceNew; Scylla Cloud API does not allow for
-				// updating existing vpc peerings, thus the update implementation
-				// always returns a non-nil error.
-				// ForceNew:    true,
-				Default: true,
+				// Computed and not a default of true: peerings made before
+				// the API stored this flag, and peerings made without it,
+				// have false. A default would replace them.
+				Computed: true,
+				ForceNew: true,
+				Type:     schema.TypeBool,
 			},
 			"vpc_peering_id": {
 				Description: "Cluster VPC Peering ID",
@@ -399,10 +399,6 @@ func importDiag(format string, a ...any) diag.Diagnostics {
 	}}
 }
 
-func resourceVPCPeeringUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	return diag.Errorf(`updating "scylla_vpc_peering" resource is not supported`)
-}
-
 func resourceVPCPeeringDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
@@ -463,6 +459,16 @@ func checkPeeringGone(ctx context.Context, c *scylla.Client, connID string, stat
 	}
 
 	return nil
+}
+
+// planAllowCQL plans allow_cql of a new peering as true when the
+// configuration does not set it, as the API takes a missing flag as false. An
+// existing peering keeps the value of the API.
+func planAllowCQL(_ context.Context, d *schema.ResourceDiff, _ any) error {
+	if d.Id() != "" || !d.GetRawConfig().GetAttr("allow_cql").IsNull() {
+		return nil
+	}
+	return d.SetNew("allow_cql", true)
 }
 
 // resourceVPCPeeringCustomizeDiff plans the default CIDR block of peer_region

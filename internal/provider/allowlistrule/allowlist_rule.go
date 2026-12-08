@@ -25,7 +25,6 @@ func ResourceAllowlistRule() *schema.Resource {
 	return &schema.Resource{
 		CreateContext: resourceAllowlistRuleCreate,
 		ReadContext:   resourceAllowlistRuleRead,
-		UpdateContext: resourceAllowlistRuleUpdate,
 		DeleteContext: resourceAllowlistRuleDelete,
 
 		Importer: &schema.ResourceImporter{
@@ -34,16 +33,18 @@ func ResourceAllowlistRule() *schema.Resource {
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(allowlistRuleRetryTimeout),
+			// Unused, as every change replaces the rule. It stays so that
+			// configurations that set it stay valid.
 			Update: schema.DefaultTimeout(allowlistRuleRetryTimeout),
 			Delete: schema.DefaultTimeout(allowlistRuleDeleteTimeout),
 		},
 
 		Schema: map[string]*schema.Schema{
 			"cluster_id": {
-				Description: "Cluster ID",
+				Description: "Cluster ID. Changing it replaces the rule.",
 				Required:    true,
-				// ForceNew:    true,
-				Type: schema.TypeInt,
+				ForceNew:    true,
+				Type:        schema.TypeInt,
 			},
 			"cidr_block": {
 				Description: "Allowlisted CIDR block",
@@ -144,10 +145,6 @@ lookup:
 	s.Set("cluster_id", cluster.ID)
 	s.Set("rule_id", rule.ID)
 	return diag.FromErr(s.Err())
-}
-
-func resourceAllowlistRuleUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	return diag.Errorf(`updating "scylla_allowlist_rule" resource is not supported`)
 }
 
 func resourceAllowlistRuleDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
