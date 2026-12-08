@@ -55,8 +55,7 @@ func testConnection(status string) model.ClusterConnection {
 
 // serveCreate answers the requests of a create up to the new connection.
 func serveCreate(srv *scyllatest.Server) {
-	cl := scyllatest.Cluster(3)
-	srv.Reply(http.MethodGet, "/account/1/cluster/3/dcs", model.Datacenters{Datacenters: cl.Datacenters})
+	srv.ServeDatacenters(3)
 	srv.Reply(http.MethodPost, connectionsPath, map[string]any{"id": 1, "connectionID": 9})
 }
 

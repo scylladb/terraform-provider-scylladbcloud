@@ -128,6 +128,23 @@ func (s *Server) ServeCluster(c *model.Cluster) {
 	s.Reply(http.MethodGet, fmt.Sprintf("/account/%d/cluster/%d/dc/%d", AccountID, c.ID, c.Datacenter.ID), c.Datacenter)
 }
 
+// ServeDatacenters answers the datacenters of cluster clusterID, as Cluster
+// returns them.
+func (s *Server) ServeDatacenters(clusterID int64) {
+	s.Reply(http.MethodGet, fmt.Sprintf("/account/%d/cluster/%d/dcs", AccountID, clusterID),
+		model.Datacenters{Datacenters: Cluster(clusterID).Datacenters})
+}
+
+// ServeZones answers the availability zones of the AWS region in cloud
+// account cloudAccountID.
+func (s *Server) ServeZones(cloudAccountID int64, zones ...string) {
+	ids := make([]map[string]string, 0, len(zones))
+	for _, z := range zones {
+		ids = append(ids, map[string]string{"id": z})
+	}
+	s.Reply(http.MethodGet, fmt.Sprintf("/account/%d/cloud-account/%d/region/%d/zones", AccountID, cloudAccountID, AWSRegionID), ids)
+}
+
 // ServeRequest answers the poll of cluster request id with status.
 func (s *Server) ServeRequest(id, clusterID int64, status string) {
 	s.Reply(http.MethodGet, fmt.Sprintf("/account/%d/cluster/request/%d", AccountID, id),

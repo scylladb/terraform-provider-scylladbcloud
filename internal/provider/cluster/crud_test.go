@@ -172,9 +172,7 @@ func TestCreateClusterAvailabilityZones(t *testing.T) {
 		{ID: 5, CloudProviderID: scyllatest.AWSProviderID, Owner: "Customer", State: "ACTIVE"},
 		{ID: 6, CloudProviderID: scyllatest.AWSProviderID, Owner: "Scylla", State: "ACTIVE"},
 	})
-	srv.Reply(http.MethodGet, "/account/1/cloud-account/6/region/1/zones", []map[string]string{
-		{"id": "use1-az1"}, {"id": "use1-az2"}, {"id": "use1-az4"},
-	})
+	srv.ServeZones(6, "use1-az1", "use1-az2", "use1-az4")
 	srv.Reply(http.MethodPost, createPath, map[string]any{"requestId": createRequestID})
 	srv.ServeRequest(createRequestID, 3, "COMPLETED")
 	cl := scyllatest.Cluster(3)

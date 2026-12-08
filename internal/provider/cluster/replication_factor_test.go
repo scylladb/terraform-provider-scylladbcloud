@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
 	"github.com/hashicorp/go-cty/cty"
@@ -350,14 +349,7 @@ func TestValidateAvailabilityZoneIDs(t *testing.T) {
 			t.Parallel()
 
 			srv := scyllatest.New(t)
-			srv.Reply(http.MethodGet, "/account/1/cloud-account/5/region/1/zones", []map[string]string{
-				{"id": "use1-az1"},
-				{"id": "use1-az2"},
-				{"id": "use1-az3"},
-				{"id": "use1-az4"},
-				{"id": "use1-az5"},
-				{"id": "use1-az6"},
-			})
+			srv.ServeZones(5, "use1-az1", "use1-az2", "use1-az3", "use1-az4", "use1-az5", "use1-az6")
 
 			err := validateAvailabilityZoneIDs(context.Background(), srv.Client(t), 5, 1, tt.azIDs)
 			if tt.wantErr == "" {
