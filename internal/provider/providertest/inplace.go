@@ -193,7 +193,7 @@ type run struct {
 // it then deletes the resource.
 func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []any, deleteOnly bool) run {
 	meta, srv, state := fx.Start(t)
-	if diff, err := plan(t, r, meta, state, fx.Config); err != nil || (diff != nil && !diff.Empty()) {
+	if diff, err := Plan(t, r, meta, state, fx.Config); err != nil || (diff != nil && !diff.Empty()) {
 		t.Fatalf("the Config of fixture %s does not match its state: %v %v", fx.Name, err, diff)
 	}
 	start := 0
@@ -203,7 +203,7 @@ func apply(t *testing.T, r *schema.Resource, fx Fixture, field string, values []
 		if diags := r.Validate(terraform.NewResourceConfigRaw(config)); diags.HasError() {
 			t.Fatalf("a change of %q to %#v is not valid: %v", field, v, diags)
 		}
-		diff, err := plan(t, r, meta, state, config)
+		diff, err := Plan(t, r, meta, state, config)
 		if err != nil {
 			t.Fatalf("plan a change of %q to %#v: %v", field, v, err)
 		}
