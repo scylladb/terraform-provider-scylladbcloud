@@ -126,6 +126,19 @@ func TestListConnectionsFiltersType(t *testing.T) {
 	require.Len(t, srv.CallsTo(http.MethodGet, path), 1)
 }
 
+func TestListConnectionsClusterGone(t *testing.T) {
+	t.Parallel()
+
+	const path = "/account/1/cluster/3/network/vpc/connection"
+	srv := scyllatest.New(t)
+
+	srv.Error(http.MethodGet, path, "040001")
+	got, err := srv.Client(t).ListConnections(context.Background(), 3, "AWS_PRIVATE_LINK")
+
+	require.Nil(t, got)
+	require.True(t, scylla.IsConnectionGone(err))
+}
+
 func TestIsConnectionGone(t *testing.T) {
 	t.Parallel()
 
