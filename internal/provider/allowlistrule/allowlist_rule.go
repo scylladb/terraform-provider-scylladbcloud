@@ -2,6 +2,7 @@ package allowlistrule
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -157,17 +158,38 @@ func resourceAllowlistRuleDelete(ctx context.Context, d *schema.ResourceData, me
 		return diag.Errorf("error reading id=%q: %s", d.Id(), err)
 	}
 
-	clusterID, ok := d.GetOk("cluster_id")
+	v, ok := d.GetOk("cluster_id")
 	if !ok {
 		return diag.Errorf("unable to read cluster ID from state file")
 	}
+	clusterID := int64(v.(int))
 
-	if err := c.DeleteAllowlistRule(ctx, int64(clusterID.(int)), ruleID); err != nil {
-		if scylla.IsDeletedErr(err) {
-			return nil // cluster was already deleted
-		}
+	err = c.DeleteAllowlistRule(ctx, clusterID, ruleID)
+	switch {
+	case err == nil, scylla.IsDeletedErr(err):
+		return nil
+	case scylla.IsForbiddenErr(err):
+		return checkRuleGone(ctx, c, clusterID, ruleID, err)
+	default:
 		return diag.Errorf("error deleting allowlist rule: %s", err)
 	}
+}
 
-	return nil
+// checkRuleGone returns no error when the cluster does not list the rule.
+// The API sends 000002 for a rule that is not active, and also for a rule of
+// another account. The list shows only the active rules. It can show the rule
+// only when a new create of the same CIDR block made the rule active again.
+func checkRuleGone(ctx context.Context, c *scylla.Client, clusterID, ruleID int64, deleteErr error) diag.Diagnostics {
+	rules, err := c.ListAllowlistRules(ctx, clusterID)
+	switch {
+	case scylla.IsDeletedErr(err):
+		return nil
+	case err != nil:
+		return diag.Errorf("error deleting allowlist rule: %s, and the check for the rule in cluster %d failed: %s",
+			deleteErr, clusterID, err)
+	case slices.ContainsFunc(rules, func(r model.AllowedIP) bool { return r.ID == ruleID }):
+		return diag.Errorf("error deleting allowlist rule: %s", deleteErr)
+	default:
+		return nil
+	}
 }

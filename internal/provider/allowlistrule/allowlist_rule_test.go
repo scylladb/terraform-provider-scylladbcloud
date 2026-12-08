@@ -16,7 +16,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -150,16 +149,48 @@ func TestDeleteRule(t *testing.T) {
 // that the rule is gone.
 func TestDeleteRuleGone(t *testing.T) {
 	t.Parallel()
-	xfail.Run(t, "CLOUD-6168", func(t *xfail.T) {
-		srv := scyllatest.New(t.T)
-		srv.Error(http.MethodDelete, rulePath, "000002")
-		srv.Reply(http.MethodGet, rulesPath, []model.AllowedIP{{ID: 56, ClusterID: 3, Address: "198.51.100.0/24"}})
+	for _, tt := range []struct {
+		name    string
+		list    scyllatest.Response
+		wantErr string
+	}{
+		{
+			name: "the cluster does not list the rule",
+			list: scyllatest.Response{Data: []model.AllowedIP{{ID: 56, ClusterID: 3, Address: "198.51.100.0/24"}}},
+		},
+		{
+			name: "the cluster was deleted",
+			list: scyllatest.Response{Error: "040001"},
+		},
+		{
+			name:    "the cluster lists the rule",
+			list:    scyllatest.Response{Data: []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "192.0.2.20/32"}}},
+			wantErr: `error deleting allowlist rule: Error "000002"`,
+		},
+		{
+			name:    "the list of rules fails",
+			list:    scyllatest.Response{Error: "000002"},
+			wantErr: "the check for the rule in cluster 3 failed",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			srv.Error(http.MethodDelete, rulePath, "000002")
+			srv.Sequence(http.MethodGet, rulesPath, tt.list)
 
-		diags := providertest.Destroy(t.T, ResourceAllowlistRule(), srv.Client(t.T),
-			providertest.State("57", map[string]string{"cluster_id": "3"}))
+			diags := providertest.Destroy(t, ResourceAllowlistRule(), srv.Client(t),
+				providertest.State("57", map[string]string{"cluster_id": "3"}))
 
-		require.False(t, diags.HasError(), "%v", diags)
-	})
+			require.Len(t, srv.CallsTo(http.MethodGet, rulesPath), 1)
+			if tt.wantErr == "" {
+				require.False(t, diags.HasError(), "%v", diags)
+				return
+			}
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+		})
+	}
 }
 
 // TestAllowlistRuleRead reads rule 9 from the clusters of the account. The
