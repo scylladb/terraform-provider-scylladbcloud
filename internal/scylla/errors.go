@@ -44,6 +44,32 @@ func IsClusterReadGone(cl *model.Cluster, err error) bool {
 	return cl != nil && strings.EqualFold(cl.Status, "DELETED")
 }
 
+// ClusterDeleteState tells how far the delete of a cluster is.
+type ClusterDeleteState int
+
+const (
+	// ClusterNotDeleted is also the state for an error that does not show a
+	// delete, such as a 5xx or an expired token.
+	ClusterNotDeleted ClusterDeleteState = iota
+	// ClusterDeleting is the state for CLUSTER_DELETED. The API sends it while
+	// the cluster is PENDING_DELETE.
+	ClusterDeleting
+	// ClusterDeleted is the state for error 040001 or status DELETED.
+	ClusterDeleted
+)
+
+// ClusterDeleteStateOf returns the delete state that the result of a call
+// for a cluster shows. cl is nil for a call that does not read the cluster.
+func ClusterDeleteStateOf(cl *model.Cluster, err error) ClusterDeleteState {
+	switch {
+	case IsDeletedErr(err), err == nil && cl != nil && strings.EqualFold(cl.Status, "DELETED"):
+		return ClusterDeleted
+	case IsClusterDeletedErr(err):
+		return ClusterDeleting
+	}
+	return ClusterNotDeleted
+}
+
 // IsVPCPeeringNotFoundErr reports whether err is API error 041141: "VPC
 // peering connection not found". The API returns it with HTTP status 200 for
 // a VPC peering that was deleted.
