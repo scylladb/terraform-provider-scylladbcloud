@@ -157,6 +157,39 @@ func (r ClusterRequest) ManualProcessingReason() string {
 	return b.Reason
 }
 
+// TargetNodes returns the number of nodes that a resize request asks for in
+// datacenter dcID, or 0 if the request body does not give it.
+func (r ClusterRequest) TargetNodes(dcID int64) int {
+	var b struct {
+		Topology struct {
+			Target struct {
+				Datacenters []struct {
+					ID    int64 `json:"id"`
+					Racks []struct {
+						Instances []struct {
+							Amount int `json:"amount"`
+						} `json:"instances"`
+					} `json:"racks"`
+				} `json:"datacenters"`
+			} `json:"target"`
+		} `json:"topology"`
+	}
+	_ = json.Unmarshal([]byte(r.RequestBody), &b)
+
+	n := 0
+	for _, dc := range b.Topology.Target.Datacenters {
+		if dc.ID != dcID {
+			continue
+		}
+		for _, rack := range dc.Racks {
+			for _, i := range rack.Instances {
+				n += i.Amount
+			}
+		}
+	}
+	return n
+}
+
 // Encryption-at-rest key providers. The scylla-prefixed ones denote a
 // service-managed key, the bare ones a customer-managed key created in the
 // ScyllaDB Cloud portal.

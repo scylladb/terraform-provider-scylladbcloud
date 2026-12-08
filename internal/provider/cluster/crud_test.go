@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -400,6 +401,9 @@ func TestUpdateMinNodesWaitsForRunningRequest(t *testing.T) {
 		if r.URL.Query().Get("type") == "CREATE_CLUSTER" {
 			return scyllatest.Response{Data: []model.ClusterRequest{{ID: createRequestID, Status: "COMPLETED"}}}
 		}
+		if r.URL.Query().Get("type") == "RESIZE_CLUSTER_V3" {
+			return scyllatest.Response{Data: []model.ClusterRequest{}}
+		}
 		if polls.Add(1) == 1 {
 			return scyllatest.Response{Data: []model.ClusterRequest{{ID: 20, Status: "IN_PROGRESS"}}}
 		}
@@ -419,6 +423,73 @@ func TestUpdateMinNodesWaitsForRunningRequest(t *testing.T) {
 	require.False(t, diags.HasError(), "%v", diags)
 	require.Len(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"), 1)
 	require.Equal(t, int32(2), pollsAtResize.Load(), "the resize must come after the wait")
+}
+
+// The API opens a support ticket for each resize that it sends to support. So
+// while the newest resize request waits for support, the update does not send
+// a resize to the same size. The user cannot close that request, so a resize
+// to another size goes through.
+func TestUpdateMinNodesWaitsForSupport(t *testing.T) {
+	t.Parallel()
+	// support is a resize request that the API sent to support. It resizes
+	// datacenter 30 to nodes nodes in three racks.
+	support := func(nodes int) model.ClusterRequest {
+		rack := fmt.Sprintf(`{"instances":[{"amount":%d}]}`, nodes/3)
+		return model.ClusterRequest{ID: 10, Status: "NOT_AUTOMATED", RequestBody: `{"topology":{"target":{"datacenters":` +
+			`[{"id":30,"racks":[` + rack + `,` + rack + `,` + rack + `]}]}}}`}
+	}
+	for _, tt := range []struct {
+		name       string
+		resizes    []model.ClusterRequest
+		wantResize bool
+	}{
+		{
+			name:    "the same resize waits for support",
+			resizes: []model.ClusterRequest{support(6), {ID: 8, Status: "COMPLETED"}},
+		},
+		{
+			name:       "a resize to another size waits for support",
+			resizes:    []model.ClusterRequest{support(9)},
+			wantResize: true,
+		},
+		{
+			name:       "a newer resize ended",
+			resizes:    []model.ClusterRequest{support(6), {ID: 11, Status: "COMPLETED"}},
+			wantResize: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			state := importCluster(t, srv, c, scyllatest.Cluster(3))
+			srv.Handle(http.MethodGet, requestsPath, func(r *http.Request, _ []byte) scyllatest.Response {
+				switch r.URL.Query().Get("type") {
+				case "CREATE_CLUSTER":
+					return scyllatest.Response{Data: []model.ClusterRequest{{ID: createRequestID, Status: "COMPLETED"}}}
+				case "RESIZE_CLUSTER_V3":
+					return scyllatest.Response{Data: tt.resizes}
+				}
+				return scyllatest.Response{Data: []model.ClusterRequest{}}
+			})
+			srv.Reply(http.MethodPost, clusterPath+"/resize", model.ClusterRequest{ID: 21, Status: "QUEUED"})
+			srv.ServeRequest(21, 3, "COMPLETED")
+
+			config := standardConfig()
+			config["min_nodes"] = 6
+			state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+			if tt.wantResize {
+				require.False(t, diags.HasError(), "%v", diags)
+				require.Len(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"), 1)
+				return
+			}
+			require.True(t, diags.HasError())
+			require.Equal(t, "The API sent resize request 10 of cluster 3 to ScyllaDB Cloud support", diags[0].Summary)
+			require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"))
+			require.Equal(t, "3", state.Attributes["min_nodes"])
+		})
+	}
 }
 
 func TestUpdateScaling(t *testing.T) {

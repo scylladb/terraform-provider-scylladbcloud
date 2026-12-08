@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1627,6 +1628,18 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 		return resourceClusterRead(ctx, d, meta)
 	}
 
+	// The API opens a support ticket for each resize that it sends to
+	// support. While one waits for support, the update does not send it
+	// again. A resize to another size goes through, because the user cannot
+	// close the request that waits.
+	pending, err := supportResize(ctx, scyllaClient, cluster.ID, cluster.Datacenter.ID, newMinNodes)
+	if err != nil {
+		return keepMinNodes(diag.Errorf("failed to list the resize requests of cluster %d: %s", cluster.ID, err))
+	}
+	if pending != nil {
+		return keepMinNodes(supportResizeDiag(cluster.ID, *pending, oldMinNodes))
+	}
+
 	tflog.Debug(ctx, "min_nodes is different than current number of nodes; proceed with resize", map[string]interface{}{
 		"cluster_id":      clusterID,
 		"cur_nodes_count": curNodesCount,
@@ -1666,7 +1679,7 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 // complete.
 func resizeEndedDiag(clusterID int64, r model.ClusterRequest, oldMinNodes, newMinNodes int) diag.Diagnostics {
 	if r.NotAutomated() {
-		return supportResizeDiag(clusterID, r, oldMinNodes, newMinNodes)
+		return supportResizeDiag(clusterID, r, oldMinNodes)
 	}
 	detail := fmt.Sprintf("The state keeps min_nodes = %d. Until the cluster has %d nodes, each apply sends the resize again.",
 		oldMinNodes, newMinNodes)
@@ -1680,16 +1693,31 @@ func resizeEndedDiag(clusterID int64, r model.ClusterRequest, oldMinNodes, newMi
 	}}
 }
 
+// supportResize returns the newest resize request of the cluster if the API
+// sent it to support and it resizes datacenter dcID to nodes nodes, else nil.
+func supportResize(ctx context.Context, c *scylla.Client, clusterID, dcID int64, nodes int) (*model.ClusterRequest, error) {
+	reqs, err := c.ListClusterRequest(ctx, clusterID, scylla.ListClusterRequestParams{Type: "RESIZE_CLUSTER_V3"})
+	if err != nil || len(reqs) == 0 {
+		return nil, err
+	}
+	r := slices.MaxFunc(reqs, func(a, b model.ClusterRequest) int { return cmp.Compare(a.ID, b.ID) })
+	if !r.NotAutomated() || r.TargetNodes(dcID) != nodes {
+		return nil, nil
+	}
+	return &r, nil
+}
+
 // supportResizeDiag is the error for a resize request r that the API sent to
 // support instead of doing it.
-func supportResizeDiag(clusterID int64, r model.ClusterRequest, oldMinNodes, newMinNodes int) diag.Diagnostics {
+func supportResizeDiag(clusterID int64, r model.ClusterRequest, oldMinNodes int) diag.Diagnostics {
 	detail := "The API did not resize the cluster (status NOT_AUTOMATED)."
 	if reason := r.ManualProcessingReason(); reason != "" {
 		detail += fmt.Sprintf(" Self-service does not allow this resize (%s).", reason)
 	}
 	detail += fmt.Sprintf(" Contact ScyllaDB Cloud support about request %d.\n\n"+
-		"The state keeps min_nodes = %d. Until the cluster has %d nodes, each apply sends the resize again.",
-		r.ID, oldMinNodes, newMinNodes)
+		"The state keeps min_nodes = %d. While request %d waits for support, the provider does not send this resize again. "+
+		"To send it again, ask support to close or cancel request %d, then run apply.",
+		r.ID, oldMinNodes, r.ID, r.ID)
 	return diag.Diagnostics{{
 		Severity: diag.Error,
 		Summary:  fmt.Sprintf("The API sent resize request %d of cluster %d to ScyllaDB Cloud support", r.ID, clusterID),

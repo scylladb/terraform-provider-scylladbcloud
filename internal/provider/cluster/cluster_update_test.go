@@ -225,9 +225,12 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 
 				switch r.Method + " " + r.URL.Path {
 				case "GET /account/7/cluster/42/request":
-					// The read reads the create request, and the update waits
-					// until no request is IN_PROGRESS.
+					// The read reads the create request. The update waits
+					// until no request is IN_PROGRESS, and it reads the earlier
+					// resize requests: there are none.
 					switch {
+					case r.URL.Query().Get("type") == "RESIZE_CLUSTER_V3":
+						_, _ = w.Write([]byte(`{"data":[]}`))
 					case r.URL.Query().Get("status") != "IN_PROGRESS":
 						_, _ = w.Write([]byte(`{"data":[{"id":11,"status":"COMPLETED"}]}`))
 					case tt.failList:
