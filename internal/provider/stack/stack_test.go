@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
@@ -92,4 +93,19 @@ func TestStackErrors(t *testing.T) {
 			require.Nil(t, state)
 		})
 	}
+}
+
+func TestUpdateStack(t *testing.T) {
+	t.Parallel()
+
+	providertest.CheckInPlaceFields(t, "scylladbcloud_stack", ResourceStack(), providertest.Fixture{
+		Name:   "stack",
+		Config: map[string]any{"attributes": map[string]any{"a": "old"}},
+		Start: func(t *testing.T) (any, *scyllatest.Server, *terraform.InstanceState) {
+			srv := scyllatest.New(t)
+			serveWebhook(t, srv)
+			state := providertest.State(stackID, map[string]string{"attributes.%": "1", "attributes.a": "old"})
+			return srv.ClientWithToken(t, stackID+":"+stackSecret), srv, state
+		},
+	})
 }

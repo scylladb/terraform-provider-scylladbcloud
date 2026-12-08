@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -1027,19 +1028,11 @@ func TestEncryptionAtRestPlan(t *testing.T) {
 		})})
 	}
 
-	baseConfig := map[string]cty.Value{
-		"name":      cty.StringVal("cluster"),
-		"cloud":     cty.StringVal("AWS"),
-		"region":    cty.StringVal("us-east-1"),
-		"node_type": cty.StringVal("i3.large"),
-		"min_nodes": cty.NumberIntVal(3),
-	}
+	baseConfig := existingClusterConfig(3)
 
 	withEncryptionAtRest := func(block cty.Value) map[string]cty.Value {
-		values := map[string]cty.Value{"encryption_at_rest": block}
-		for k, v := range baseConfig {
-			values[k] = v
-		}
+		values := maps.Clone(baseConfig)
+		values["encryption_at_rest"] = block
 		return values
 	}
 
