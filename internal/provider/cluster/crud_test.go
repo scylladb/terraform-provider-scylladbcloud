@@ -278,23 +278,26 @@ func TestReadClusterWaitsForCreate(t *testing.T) {
 	require.Len(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/request/11"), 2)
 }
 
-// A cluster deleted outside Terraform. The API answers 040001 for a deleted
-// cluster and CLUSTER_DELETED while the delete runs.
+// A cluster deleted outside Terraform leaves the state, so that the next plan
+// creates it again. The API answers 040001 or status DELETED for a deleted
+// cluster.
 func TestReadClusterDeleted(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		serve func(*scyllatest.Server)
-		// wantStatus is the status in the state, "" when the read removes
-		// the cluster from the state.
-		wantStatus string
 	}{
 		{name: "deleted", serve: func(srv *scyllatest.Server) {
 			srv.Error(http.MethodGet, requestsPath, "040001")
-		}, wantStatus: "DELETED"},
-		{name: "delete in progress", serve: func(srv *scyllatest.Server) {
-			serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "COMPLETED"}}, nil)
-			srv.Error(http.MethodGet, clusterPath, "CLUSTER_DELETED")
+		}},
+		{name: "status DELETED", serve: func(srv *scyllatest.Server) {
+			cl := scyllatest.Cluster(3)
+			cl.Status = "DELETED"
+			serveCluster(srv, cl)
+		}},
+		{name: "deleted during the create", serve: func(srv *scyllatest.Server) {
+			serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "IN_PROGRESS"}}, nil)
+			srv.Error(http.MethodGet, "/account/1/cluster/request/11", "040001")
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -306,14 +309,39 @@ func TestReadClusterDeleted(t *testing.T) {
 			state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
 
 			require.False(t, diags.HasError(), "%v", diags)
-			if tt.wantStatus == "" {
-				require.Nil(t, state)
-				return
-			}
-			require.Equal(t, "3", state.ID)
-			require.Equal(t, tt.wantStatus, state.Attributes["status"])
+			require.Nil(t, state)
 		})
 	}
+}
+
+// The API answers CLUSTER_DELETED also while the cluster is PENDING_DELETE.
+// Read keeps the cluster until it is DELETED, so that a destroy after a
+// destroy that timed out still waits for the delete.
+func TestReadClusterDeleteInProgress(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	serveRequests(srv, []model.ClusterRequest{{ID: createRequestID, ClusterID: 3, Status: "COMPLETED"}}, nil)
+	srv.Error(http.MethodGet, clusterPath, "CLUSTER_DELETED")
+
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", map[string]string{"name": "cluster-3"}))
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.NotNil(t, state)
+	require.Equal(t, "3", state.ID)
+}
+
+// Only an answer that the cluster is gone removes it from the state. Any
+// other error keeps it.
+func TestReadClusterAPIError(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Fail(http.MethodGet, requestsPath, http.StatusInternalServerError, "040023")
+
+	_, diags := providertest.Read(t, ResourceCluster(), srv.MetaClient(t), providertest.State("3", map[string]string{"name": "cluster-3"}))
+
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Summary, "failed to list cluster requests for cluster 3")
 }
 
 func TestUpdateMinNodesResizes(t *testing.T) {

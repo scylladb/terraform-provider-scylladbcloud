@@ -1,0 +1,7 @@
+```release-note:bug
+resource/scylladbcloud_cluster: Fix a cluster deleted outside Terraform that stays in the state
+```
+
+```release-note:bug
+resource/scylladbcloud_serverless_cluster: Fix a cluster deleted outside Terraform that stays in the state
+```

@@ -903,7 +903,7 @@ func ResourceCluster() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"status": {
-				Description: "The cluster status from the API, for example `ACTIVE`. The provider sets two values itself: `DELETED` when the cluster was deleted outside Terraform, and `CREATE_FAILED` when the create request of the cluster failed. Destroy or replace a cluster with status `CREATE_FAILED`.",
+				Description: "The cluster status from the API, for example `ACTIVE`. The provider sets `CREATE_FAILED` itself when the create request of the cluster failed. Destroy or replace a cluster with this status. A cluster deleted outside Terraform leaves the state when its delete is complete, and the next plan creates it again.",
 				Computed:    true,
 				Type:        schema.TypeString,
 			},
@@ -1183,6 +1183,22 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 	return warns
 }
 
+// stopIfDeleted reports whether read must stop because the cluster is
+// deleted. A DELETED cluster leaves the state, and the next plan creates it
+// again. For CLUSTER_DELETED the cluster can be PENDING_DELETE, so it stays
+// in the state until it is DELETED, and a destroy waits for the delete. cl
+// is nil for a call that does not read the cluster.
+func stopIfDeleted(d *schema.ResourceData, cl *model.Cluster, err error) bool {
+	switch {
+	case scylla.IsClusterReadGone(cl, err):
+		d.SetId("")
+		return true
+	case scylla.IsClusterDeletedErr(err):
+		return true
+	}
+	return false
+}
+
 func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	scyllaClient := meta.(*scylla.Client)
 
@@ -1197,8 +1213,8 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 		scylla.ListClusterRequestParams{Type: "CREATE_CLUSTER"},
 	)
 	switch {
-	case scylla.IsDeletedErr(err):
-		return diag.FromErr(schemautils.Set(d, "status", "DELETED"))
+	case stopIfDeleted(d, nil, err):
+		return nil
 	case err != nil:
 		return diag.Errorf("failed to list cluster requests for cluster %d: %s", clusterID, err)
 	case len(reqs) != 1:
@@ -1210,7 +1226,10 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 
 	if !reqs[0].Completed() {
 		r, err := scyllaClient.WaitClusterRequestEnd(ctx, reqs[0].ID)
-		if err != nil {
+		switch {
+		case stopIfDeleted(d, nil, err):
+			return nil
+		case err != nil:
 			return diag.Errorf("failed to wait for cluster request %d: %s", reqs[0].ID, err)
 		}
 		if r.Failed() {
@@ -1219,11 +1238,10 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 	}
 
 	cluster, err := scyllaClient.GetCluster(ctx, clusterID)
-	if err != nil {
-		if scylla.IsClusterDeletedErr(err) {
-			d.SetId("")
-			return nil // cluster was deleted
-		}
+	switch {
+	case stopIfDeleted(d, cluster, err):
+		return nil
+	case err != nil:
 		return diag.Errorf("failed to read cluster %d: %s", clusterID, err)
 	}
 
