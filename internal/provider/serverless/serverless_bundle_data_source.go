@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -68,7 +69,5 @@ func dataSourceServerlessBundleRead(ctx context.Context, d *schema.ResourceData,
 	}
 
 	d.SetId(strconv.Itoa(int(clusterID)))
-	_ = d.Set("connection_bundle", string(bundle))
-
-	return nil
+	return diag.FromErr(schemautils.Set(d, "connection_bundle", string(bundle)))
 }

@@ -212,9 +212,10 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	if err != nil {
 		return diag.Errorf("error reading cluster connection %d: %s", conn.ID, err)
 	}
-	_ = d.Set("external_id", conn.ExternalID)
-	_ = d.Set("status", conn.Status)
-	return nil
+	s := schemautils.NewSetter(d)
+	s.Set("external_id", conn.ExternalID)
+	s.Set("status", conn.Status)
+	return diag.FromErr(s.Err())
 }
 
 func checkConnectionType(connType string) error {
@@ -272,14 +273,18 @@ func resourceClusterConnectionRead(ctx context.Context, d *schema.ResourceData, 
 		return errors.Join(errNotFound, errors.New("error reading cluster datacenter"))
 	}
 
-	_ = d.Set("datacenter", dc.Name)
-	_ = d.Set("external_id", connection.ExternalID)
-	_ = d.Set("cluster_id", connection.ClusterID)
-	_ = d.Set("cidrlist", connection.CIDRList)
-	_ = d.Set("name", connection.Name)
-	_ = d.Set("data", schemautils.LowerCaseMapKeys(schemautils.ConvertMapFromConcrete(connection.Data)))
-	_ = d.Set("type", connection.Type)
-	_ = d.Set("status", connection.Status)
+	s := schemautils.NewSetter(d)
+	s.Set("datacenter", dc.Name)
+	s.Set("external_id", connection.ExternalID)
+	s.Set("cluster_id", connection.ClusterID)
+	s.Set("cidrlist", connection.CIDRList)
+	s.Set("name", connection.Name)
+	s.Set("data", schemautils.LowerCaseMapKeys(schemautils.ConvertMapFromConcrete(connection.Data)))
+	s.Set("type", connection.Type)
+	s.Set("status", connection.Status)
+	if err := s.Err(); err != nil {
+		return err
+	}
 	d.SetId(strconv.FormatInt(connection.ID, 10))
 	return nil
 }
@@ -314,8 +319,7 @@ func resourceClusterConnectionUpdate(ctx context.Context, d *schema.ResourceData
 	if err != nil {
 		return diag.Errorf("error reading cluster connection %d: %s", connID, err)
 	}
-	_ = d.Set("external_id", conn.ExternalID)
-	return nil
+	return diag.FromErr(schemautils.Set(d, "external_id", conn.ExternalID))
 }
 
 func resourceClusterConnectionDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {

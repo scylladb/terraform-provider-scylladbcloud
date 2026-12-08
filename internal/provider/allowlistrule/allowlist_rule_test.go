@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/eapache/go-resiliency/retrier"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
@@ -94,6 +95,24 @@ func TestReadSetsEveryAttribute(t *testing.T) {
 	require.Equal(t, "57", state.Attributes["rule_id"])
 	require.Equal(t, "3", state.Attributes["cluster_id"])
 	require.Equal(t, "192.0.2.20/32", state.Attributes["cidr_block"])
+}
+
+// A value that the schema does not accept must fail the read, so that the
+// state does not keep an old value with no message.
+func TestReadReportsStateSetError(t *testing.T) {
+	// With TF_ACC set, ResourceData.Set panics on an error.
+	t.Setenv("TF_ACC", "")
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {{ID: 3}}})
+	srv.Reply(http.MethodGet, rulesPath, []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "192.0.2.20/32"}})
+	r := ResourceAllowlistRule()
+	r.Schema["cidr_block"].Type = schema.TypeList
+	r.Schema["cidr_block"].Elem = &schema.Schema{Type: schema.TypeString}
+
+	_, diags := providertest.Read(t, r, srv.Client(t), providertest.State("57", nil))
+
+	require.True(t, diags.HasError(), "the read discarded the error of setting cidr_block")
+	require.Contains(t, diags[0].Summary, "cidr_block")
 }
 
 func TestDeleteRule(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 
@@ -86,9 +87,7 @@ func resourceAllowlistRuleCreate(ctx context.Context, d *schema.ResourceData, me
 	}
 
 	d.SetId(strconv.Itoa(int(rule.ID)))
-	_ = d.Set("rule_id", rule.ID)
-
-	return nil
+	return diag.FromErr(schemautils.Set(d, "rule_id", rule.ID))
 }
 
 func resourceAllowlistRuleRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -140,11 +139,11 @@ lookup:
 		return nil
 	}
 
-	_ = d.Set("cidr_block", rule.Address)
-	_ = d.Set("cluster_id", cluster.ID)
-	_ = d.Set("rule_id", rule.ID)
-
-	return nil
+	s := schemautils.NewSetter(d)
+	s.Set("cidr_block", rule.Address)
+	s.Set("cluster_id", cluster.ID)
+	s.Set("rule_id", rule.ID)
+	return diag.FromErr(s.Err())
 }
 
 func resourceAllowlistRuleUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {

@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
@@ -148,9 +149,7 @@ func resourceServerlessClusterCreate(ctx context.Context, d *schema.ResourceData
 	}
 
 	d.SetId(strconv.Itoa(int(cluster.ID)))
-	_ = d.Set("cluster_id", int(cluster.ID))
-
-	return nil
+	return diag.FromErr(schemautils.Set(d, "cluster_id", int(cluster.ID)))
 }
 
 func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -168,14 +167,12 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 	)
 	switch {
 	case scylla.IsDeletedErr(err):
-		_ = d.Set("status", "DELETED")
 		return nil
 	case err != nil:
 		return diag.Errorf("error reading serverless cluster request: %s", err)
 	case len(reqs) != 1:
 		return diag.Errorf("unexpected number of serverless cluster requests, expected 1, got: %+v", reqs)
 	}
-	_ = d.Set("request_id", reqs[0].ID)
 
 	if reqs[0].Status != "COMPLETED" {
 		if err := c.AwaitClusterRequest(ctx, reqs[0].ID); err != nil {
@@ -189,9 +186,7 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 	}
 
 	d.SetId(strconv.Itoa(int(cluster.ID)))
-	_ = d.Set("cluster_id", int(cluster.ID))
-
-	return nil
+	return diag.FromErr(schemautils.Set(d, "cluster_id", int(cluster.ID)))
 }
 
 func resourceServerlessClusterUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {

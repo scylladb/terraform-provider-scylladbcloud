@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 
@@ -1025,7 +1026,9 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 
 	if !cidrOK {
 		cidr = "172.31.0.0/16"
-		_ = d.Set("cidr_block", cidr)
+		if err := schemautils.Set(d, "cidr_block", cidr); err != nil {
+			return diag.FromErr(err)
+		}
 	}
 
 	cloudProvider := scyllaClient.Meta.ProviderByName(cloud)
@@ -1142,11 +1145,14 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 	// Save the ID before the wait. If a later step fails, Terraform keeps the
 	// cluster in state as tainted, and the next apply replaces it.
 	d.SetId(strconv.FormatInt(cr.ClusterID, 10))
-	_ = d.Set("request_id", cr.ID)
 
 	// fail keeps the warnings so far, such as the encryption fallback.
 	fail := func(format string, a ...any) diag.Diagnostics {
 		return append(warns, diag.Errorf(format, a...)...)
+	}
+
+	if err := schemautils.Set(d, "request_id", cr.ID); err != nil {
+		return fail("%s", err)
 	}
 
 	if err := scyllaClient.AwaitClusterRequest(ctx, cr.ID); err != nil {
@@ -1192,14 +1198,15 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 	)
 	switch {
 	case scylla.IsDeletedErr(err):
-		_ = d.Set("status", "DELETED")
-		return nil
+		return diag.FromErr(schemautils.Set(d, "status", "DELETED"))
 	case err != nil:
 		return diag.Errorf("failed to list cluster requests for cluster %d: %s", clusterID, err)
 	case len(reqs) != 1:
 		return diag.Errorf("unexpected number of cluster requests; expected 1, got %d: %+v", len(reqs), reqs)
 	}
-	_ = d.Set("request_id", reqs[0].ID)
+	if err := schemautils.Set(d, "request_id", reqs[0].ID); err != nil {
+		return diag.FromErr(err)
+	}
 
 	if !reqs[0].Completed() {
 		r, err := scyllaClient.WaitClusterRequestEnd(ctx, reqs[0].ID)
@@ -1295,7 +1302,9 @@ const failedCreateStatus = "CREATE_FAILED"
 // failedCreateDiags keeps a cluster whose create request failed in state
 // without an error, so that plan and destroy still work.
 func failedCreateDiags(ctx context.Context, c *scylla.Client, d *schema.ResourceData, r model.ClusterRequest) diag.Diagnostics {
-	_ = d.Set("status", failedCreateStatus)
+	if err := schemautils.Set(d, "status", failedCreateStatus); err != nil {
+		return diag.FromErr(err)
+	}
 	diags := diag.Diagnostics{{
 		Severity: diag.Warning,
 		Summary:  fmt.Sprintf("The create request of cluster %d failed", r.ClusterID),
@@ -1323,8 +1332,7 @@ func setFailedClusterName(ctx context.Context, c *scylla.Client, d *schema.Resou
 	}
 	for _, cl := range clusters {
 		if cl.ID == clusterID {
-			_ = d.Set("name", cl.ClusterName)
-			return nil
+			return schemautils.Set(d, "name", cl.ClusterName)
 		}
 	}
 	tflog.Warn(ctx, "failed cluster not found in the cluster list", map[string]interface{}{
@@ -1373,13 +1381,14 @@ func standardInstance(cluster *model.Cluster, instances []model.CloudProviderIns
 // setClusterKVs sets the state from cluster. instance is the instance of a
 // Standard cluster, from standardInstance.
 func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName string, instance *model.CloudProviderInstance, caCert string, instances []model.CloudProviderInstance, cloudProvider *scylla.CloudProvider) error {
-	_ = d.Set("cluster_id", cluster.ID)
-	_ = d.Set("name", cluster.ClusterName)
-	_ = d.Set("cloud", providerName)
-	_ = d.Set("region", cluster.Region.ExternalID)
+	s := schemautils.NewSetter(d)
+	s.Set("cluster_id", cluster.ID)
+	s.Set("name", cluster.ClusterName)
+	s.Set("cloud", providerName)
+	s.Set("region", cluster.Region.ExternalID)
 
 	nodeCount := len(model.NodesByStatus(cluster.Nodes, "ACTIVE"))
-	_ = d.Set("node_count", nodeCount)
+	s.Set("node_count", nodeCount)
 
 	if hasScaling(cluster) {
 		// min_nodes, node_type and node_disk_size describe a Standard cluster.
@@ -1387,24 +1396,24 @@ func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName 
 		// changing the instance as the cluster scales, so tracking them would
 		// report drift after every scaling event. The SDK cannot store null in
 		// a primitive, so they read back as 0 and "".
-		_ = d.Set("min_nodes", nil)
-		_ = d.Set("node_type", nil)
-		_ = d.Set("node_disk_size", nil)
+		s.Set("min_nodes", nil)
+		s.Set("node_type", nil)
+		s.Set("node_disk_size", nil)
 		scaling, err := flattenScaling(cluster.Datacenters[0].Scaling, instances, cloudProvider)
 		if err != nil {
 			return err
 		}
-		_ = d.Set("scaling", scaling)
+		s.Set("scaling", scaling)
 	} else if instance == nil {
 		// Without the instance, which the API cannot report while the
 		// datacenter has no ACTIVE node, keep min_nodes, node_type and
 		// node_disk_size: 0 and "" would plan a resize or a replacement.
-		_ = d.Set("scaling", []map[string]interface{}{})
+		s.Set("scaling", []map[string]interface{}{})
 	} else if minNodes, ok := d.GetOk("min_nodes"); !ok {
-		_ = d.Set("scaling", []map[string]interface{}{})
-		_ = d.Set("min_nodes", nodeCount)
+		s.Set("scaling", []map[string]interface{}{})
+		s.Set("min_nodes", nodeCount)
 	} else if minNodes.(int) > nodeCount {
-		_ = d.Set("scaling", []map[string]interface{}{})
+		s.Set("scaling", []map[string]interface{}{})
 		// If the cluster was scaled in outside of the Terraform,
 		// set min_nodes to its new value. It should result in
 		// scale out as it will diverge from what's in the .tf
@@ -1415,43 +1424,43 @@ func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName 
 		//  - scale-in using API
 		//  - run "tf apply"
 		// Expectations: min_nodes should be updated and the apply should result in scale-out.
-		_ = d.Set("min_nodes", nodeCount)
+		s.Set("min_nodes", nodeCount)
 	} else {
-		_ = d.Set("scaling", []map[string]interface{}{})
+		s.Set("scaling", []map[string]interface{}{})
 	}
 
-	_ = d.Set("user_api_interface", cluster.UserAPIInterface)
+	s.Set("user_api_interface", cluster.UserAPIInterface)
 
 	// 0 means the API did not report a value. The state keeps what it has
 	// instead of a guessed default.
 	if cluster.ReplicationFactor > 0 {
-		_ = d.Set("replication_factor", cluster.ReplicationFactor)
+		s.Set("replication_factor", cluster.ReplicationFactor)
 	}
 
 	if !hasScaling(cluster) && instance != nil {
-		_ = d.Set("node_type", instance.ExternalID)
+		s.Set("node_type", instance.ExternalID)
 	}
-	_ = d.Set("node_dns_names", model.NodesDNSNames(cluster.Nodes))
-	_ = d.Set("node_private_ips", model.NodesPrivateIPs(cluster.Nodes))
-	_ = d.Set("cidr_block", cluster.Datacenter.CIDRBlock)
-	_ = d.Set("scylla_version", cluster.ScyllaVersion.Version)
-	_ = d.Set("enable_vpc_peering", !strings.EqualFold(cluster.BroadcastType, "PUBLIC"))
-	_ = d.Set("enable_dns", cluster.DNS)
-	_ = d.Set("datacenter", cluster.Datacenter.Name)
-	_ = d.Set("status", cluster.Status)
-	_ = d.Set("ca_certificate", caCert)
-	_ = d.Set("encryption_at_rest", flattenEncryptionAtRest(cluster.EncryptionAtRest))
+	s.Set("node_dns_names", model.NodesDNSNames(cluster.Nodes))
+	s.Set("node_private_ips", model.NodesPrivateIPs(cluster.Nodes))
+	s.Set("cidr_block", cluster.Datacenter.CIDRBlock)
+	s.Set("scylla_version", cluster.ScyllaVersion.Version)
+	s.Set("enable_vpc_peering", !strings.EqualFold(cluster.BroadcastType, "PUBLIC"))
+	s.Set("enable_dns", cluster.DNS)
+	s.Set("datacenter", cluster.Datacenter.Name)
+	s.Set("status", cluster.Status)
+	s.Set("ca_certificate", caCert)
+	s.Set("encryption_at_rest", flattenEncryptionAtRest(cluster.EncryptionAtRest))
 
 	if cluster.UserAPIInterface == "ALTERNATOR" {
-		_ = d.Set("alternator_write_isolation", cluster.AlternatorWriteIsolation)
+		s.Set("alternator_write_isolation", cluster.AlternatorWriteIsolation)
 	}
 
 	if id := cluster.Datacenter.AccountCloudProviderCredentialID; id >= 1000 {
-		_ = d.Set("byoa_id", id)
+		s.Set("byoa_id", id)
 	}
 
 	if !hasScaling(cluster) && instance != nil {
-		_ = d.Set("node_disk_size", instance.TotalStorage)
+		s.Set("node_disk_size", instance.TotalStorage)
 	}
 
 	azIDs := cluster.Datacenter.AvailabilityZoneIDs()
@@ -1459,9 +1468,9 @@ func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName 
 		// Prevent stale data in case the new value is empty or missing.
 		azIDs = []string{}
 	}
-	_ = d.Set("availability_zone_ids", azIDs)
+	s.Set("availability_zone_ids", azIDs)
 
-	return nil
+	return s.Err()
 }
 
 func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -1535,8 +1544,7 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 	// example, backup_retention_days changes only in the state, and the
 	// delete reads it from there.
 	keepMinNodes := func(diags diag.Diagnostics) diag.Diagnostics {
-		_ = d.Set("min_nodes", oldMinNodes)
-		return diags
+		return append(diags, diag.FromErr(schemautils.Set(d, "min_nodes", oldMinNodes))...)
 	}
 
 	clusterID, diags := parseClusterID(d)
