@@ -423,7 +423,10 @@ func (c *Client) DeleteClusterVPCPeering(ctx context.Context, clusterID, peerID 
 	return c.delete(ctx, path)
 }
 
-func (c *Client) CreateClusterConnection(ctx context.Context, clusterID int64, req *model.ClusterConnectionCreateRequest) (*model.ClusterConnection, error) {
+// CreateClusterConnection returns the ID of the new connection. It does not
+// read the connection, so that a failed read cannot hide an ID that the
+// caller must keep.
+func (c *Client) CreateClusterConnection(ctx context.Context, clusterID int64, req *model.ClusterConnectionCreateRequest) (int64, error) {
 	var result struct {
 		ID           int64 `json:"id"`
 		ConnectionID int64 `json:"connectionID"`
@@ -432,9 +435,9 @@ func (c *Client) CreateClusterConnection(ctx context.Context, clusterID int64, r
 	path := fmt.Sprintf("/account/%d/cluster/%d/network/vpc/connection", c.AccountID, clusterID)
 
 	if err := c.post(ctx, path, req, &result); err != nil {
-		return nil, err
+		return 0, err
 	}
-	return c.GetClusterConnection(ctx, clusterID, result.ConnectionID)
+	return result.ConnectionID, nil
 }
 
 func (c *Client) GetClusterConnection(ctx context.Context, clusterID, connectionID int64) (*model.ClusterConnection, error) {

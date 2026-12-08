@@ -187,19 +187,19 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 		return diag.Errorf(`"cidrlist" must be a list of strings`)
 	}
 
-	conn, err := c.CreateClusterConnection(ctx, int64(clusterID), r)
+	connID, err := c.CreateClusterConnection(ctx, int64(clusterID), r)
 	if err != nil {
 		return diag.Errorf("error creating cluster connection: %s", err)
 	}
-	d.SetId(strconv.FormatInt(conn.ID, 10))
-	err = waitForClusterConnection(ctx, c, int64(clusterID), conn.ID, "ACTIVE")
+	d.SetId(strconv.FormatInt(connID, 10))
+	err = waitForClusterConnection(ctx, c, int64(clusterID), connID, "ACTIVE")
 	if err != nil {
 		return diag.Errorf("%+v", err)
 	}
 	// The API creates every connection as active. Turn it off when the
 	// configuration asks for it.
 	if status := d.Get("status").(string); status != "ACTIVE" {
-		err = updateClusterConnection(ctx, c, int64(clusterID), conn.ID, &model.ClusterConnectionUpdateRequest{
+		err = updateClusterConnection(ctx, c, int64(clusterID), connID, &model.ClusterConnectionUpdateRequest{
 			Name:     r.Name,
 			CIDRList: r.CIDRList,
 			Status:   status,
@@ -208,9 +208,9 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 			return diag.FromErr(err)
 		}
 	}
-	conn, err = c.GetClusterConnection(ctx, int64(clusterID), conn.ID)
+	conn, err := c.GetClusterConnection(ctx, int64(clusterID), connID)
 	if err != nil {
-		return diag.Errorf("error reading cluster connection %d: %s", conn.ID, err)
+		return diag.Errorf("error reading cluster connection %d: %s", connID, err)
 	}
 	s := schemautils.NewSetter(d)
 	s.Set("external_id", conn.ExternalID)
