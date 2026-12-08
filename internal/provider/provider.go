@@ -62,10 +62,12 @@ func New(context.Context) *schema.Provider {
 				Description: "Bearer token used to authenticate with the API.",
 			},
 			"metadata": {
-				Type:        schema.TypeBool,
-				Optional:    true,
-				Default:     true,
-				Description: "Whether to load the deployment metadata and the account ID when the provider starts. Keep the default.",
+				Type:     schema.TypeBool,
+				Optional: true,
+				Default:  true,
+				Description: "Whether to load the deployment metadata and the account ID when the provider starts. " +
+					"Keep the default. Version 2.0.0 removes this argument.",
+				Deprecated: `"metadata" is deprecated, and version 2.0.0 removes it. Remove it from the provider configuration.`,
 			},
 			"trace": {
 				Type:     schema.TypeString,
