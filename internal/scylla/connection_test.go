@@ -307,6 +307,45 @@ func TestDeleteConnection(t *testing.T) {
 	require.Len(t, srv.Calls(), 1)
 }
 
+func TestConnectionRequestAnswerWithoutID(t *testing.T) {
+	t.Parallel()
+
+	const path = "/account/1/cluster/3/network/vpc/connection/12"
+	for _, tt := range []struct {
+		name   string
+		method string
+		call   func(context.Context, *scylla.Client) error
+	}{
+		{
+			name:   "patch",
+			method: http.MethodPatch,
+			call: func(ctx context.Context, c *scylla.Client) error {
+				_, err := c.PatchConnection(ctx, 3, 12, &model.ConnectionPatch{Name: "n2"})
+				return err
+			},
+		},
+		{
+			name:   "delete",
+			method: http.MethodDelete,
+			call: func(ctx context.Context, c *scylla.Client) error {
+				_, err := c.DeleteConnection(ctx, 3, 12)
+				return err
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := scyllatest.New(t)
+			srv.Reply(tt.method, path, map[string]any{"status": "QUEUED"})
+			err := tt.call(context.Background(), srv.Client(t))
+
+			require.Error(t, err)
+			require.False(t, scylla.HasAPICode(err))
+		})
+	}
+}
+
 func TestConnectionWritesAreNotSentAgain(t *testing.T) {
 	t.Parallel()
 

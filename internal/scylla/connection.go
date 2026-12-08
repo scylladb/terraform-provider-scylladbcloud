@@ -119,6 +119,12 @@ func (c *Client) connectionRequest(
 		return 0, err
 	}
 
+	// As in CreateConnection, the error has no API code, so the caller
+	// handles it as a write that may have run.
+	if result.ID == 0 {
+		return 0, fmt.Errorf("the %s answer has no request ID", method)
+	}
+
 	return result.ID, nil
 }
 
