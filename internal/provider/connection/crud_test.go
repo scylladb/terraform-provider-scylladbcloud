@@ -368,6 +368,9 @@ func TestReadConnectionClusterDeleted(t *testing.T) {
 		name  string
 		serve func(*scyllatest.Server)
 	}{
+		{name: "not found", serve: func(srv *scyllatest.Server) {
+			srv.Fail(http.MethodGet, "/account/1/cluster/3", http.StatusNotFound, "NOT_FOUND")
+		}},
 		{name: "040001", serve: func(srv *scyllatest.Server) {
 			srv.Error(http.MethodGet, "/account/1/cluster/3", "040001")
 		}},
@@ -380,20 +383,18 @@ func TestReadConnectionClusterDeleted(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			xfail.Run(t, "CLOUD-6166", func(t *xfail.T) {
-				srv := scyllatest.New(t.T)
-				c := srv.MetaClient(t.T)
-				tt.serve(srv)
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			tt.serve(srv)
 
-				state, diags := providertest.Read(t.T, ResourceClusterConnection(), c,
-					providertest.State("9", map[string]string{"cluster_id": "3"}))
+			state, diags := providertest.Read(t, ResourceClusterConnection(), c,
+				providertest.State("9", map[string]string{"cluster_id": "3"}))
 
-				require.False(t, diags.HasError(), "%v", diags)
-				require.Nil(t, state)
-				require.Len(t, diags, 1)
-				require.Equal(t, diag.Warning, diags[0].Severity)
-				require.Equal(t, "Cluster 3 of cluster connection 9 is deleted", diags[0].Summary)
-			})
+			require.False(t, diags.HasError(), "%v", diags)
+			require.Nil(t, state)
+			require.Len(t, diags, 1)
+			require.Equal(t, diag.Warning, diags[0].Severity)
+			require.Equal(t, "Cluster 3 of cluster connection 9 is deleted", diags[0].Summary)
 		})
 	}
 }
@@ -403,21 +404,19 @@ func TestReadConnectionClusterDeleted(t *testing.T) {
 // state and warns.
 func TestReadConnectionClusterDeleting(t *testing.T) {
 	t.Parallel()
-	xfail.Run(t, "CLOUD-6166", func(t *xfail.T) {
-		srv := scyllatest.New(t.T)
-		srv.Error(http.MethodGet, "/account/1/cluster/3", "CLUSTER_DELETED")
+	srv := scyllatest.New(t)
+	srv.Error(http.MethodGet, "/account/1/cluster/3", "CLUSTER_DELETED")
 
-		state, diags := providertest.Read(t.T, ResourceClusterConnection(), srv.MetaClient(t.T),
-			providertest.State("9", map[string]string{"cluster_id": "3", "name": "tgw"}))
+	state, diags := providertest.Read(t, ResourceClusterConnection(), srv.MetaClient(t),
+		providertest.State("9", map[string]string{"cluster_id": "3", "name": "tgw"}))
 
-		require.False(t, diags.HasError(), "%v", diags)
-		require.NotNil(t, state)
-		require.Equal(t, "9", state.ID)
-		require.Equal(t, "tgw", state.Attributes["name"])
-		require.Len(t, diags, 1)
-		require.Equal(t, diag.Warning, diags[0].Severity)
-		require.Contains(t, diags[0].Summary, "The delete of cluster 3 of cluster connection 9 is in progress")
-	})
+	require.False(t, diags.HasError(), "%v", diags)
+	require.NotNil(t, state)
+	require.Equal(t, "9", state.ID)
+	require.Equal(t, "tgw", state.Attributes["name"])
+	require.Len(t, diags, 1)
+	require.Equal(t, diag.Warning, diags[0].Severity)
+	require.Contains(t, diags[0].Summary, "The delete of cluster 3 of cluster connection 9 is in progress")
 }
 
 // Other errors do not show that the connection is gone, so read fails and
