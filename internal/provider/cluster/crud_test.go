@@ -1,11 +1,13 @@
 package cluster
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
@@ -194,6 +196,8 @@ func TestCreateClusterAvailabilityZones(t *testing.T) {
 }
 
 // A configuration that the API cannot take fails before the create request.
+// The plan checks these values when it knows them, so the test calls the
+// create without a plan, as for a value that the plan did not know.
 func TestCreateClusterInvalidConfig(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -220,11 +224,15 @@ func TestCreateClusterInvalidConfig(t *testing.T) {
 				config[k] = v
 			}
 
-			state, diags := providertest.Apply(t, ResourceCluster(), c, nil, config)
+			r := ResourceCluster()
+			d := schema.TestResourceDataRaw(t, r.Schema, config)
+
+			diags := r.CreateContext(context.Background(), d, c)
 
 			require.True(t, diags.HasError())
 			require.Contains(t, diags[0].Summary, tt.wantErr)
-			require.Nil(t, state)
+			require.Empty(t, d.Id())
+			require.Empty(t, srv.CallsTo(http.MethodPost, createPath))
 		})
 	}
 }

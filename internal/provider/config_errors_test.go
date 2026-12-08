@@ -112,7 +112,7 @@ func TestClusterConfigErrors(t *testing.T) {
 `)},
 		{name: "valid x cloud cluster", config: clusterConfig(scalingBody + `
   scaling {
-    instance_families = ["i8g"]
+    instance_families = ["i4i"]
     storage_policy {
       min_gb             = 100
       target_utilization = 0.9
@@ -131,10 +131,9 @@ func TestClusterConfigErrors(t *testing.T) {
   }
 `)},
 		{name: "valid x cloud cluster with instance types", config: clusterConfig(scalingBody + `
-  cloud                 = "AZURE"
   backup_retention_days = 0
   scaling {
-    instance_types = ["i8g.large"]
+    instance_types = ["i4i.large"]
   }
   encryption_at_rest {
     enabled = false
@@ -259,6 +258,90 @@ func TestClusterConfigErrors(t *testing.T) {
 	})
 }
 
+// terraformData returns a terraform_data resource name with the HCL value
+// input. The plan does not know its output, terraform_data.<name>.output.
+func terraformData(name, input string) string {
+	return fmt.Sprintf("resource \"terraform_data\" %q {\n  input = %s\n}\n", name, input)
+}
+
+// The plan checks the cloud data against the deployment metadata and the
+// API. A value that the plan does not know is not checked.
+func TestClusterCloudDataErrors(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "unknown cloud", config: clusterConfig(clusterBody + `
+  cloud = "ORACLE"
+`), err: `unrecognized value "ORACLE" for "cloud" attribute`},
+		{name: "unknown region", config: clusterConfig(`
+  name      = "invalid"
+  region    = "mars-north-1"
+  node_type = "i4i.large"
+  min_nodes = 3
+`), err: `unrecognized value "mars-north-1" for "region" attribute`},
+		{name: "unknown node_type", config: clusterConfig(`
+  name      = "invalid"
+  region    = "us-east-1"
+  node_type = "x9.huge"
+  min_nodes = 3
+`), err: `unsupported node_type "x9.huge" in region us-east-1`},
+		{name: "node_disk_size not of node_type", config: clusterConfig(clusterBody + `
+  node_disk_size = 1
+`), err: `unrecognized value combination: "i4i.large" for "node_type" and 1 for "node_disk_size" attributes`},
+		// The create uses the default version.
+		{name: "empty scylla_version", config: clusterConfig(clusterBody + `
+  scylla_version = ""
+`)},
+		{name: "unknown scylla_version", config: clusterConfig(clusterBody + `
+  scylla_version = "1.0.0"
+`), err: `unrecognized value "1.0.0" for "scylla_version" attribute`},
+		{name: "unknown scaling instance family", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["z9"]
+  }
+`), err: `unsupported scaling instance_family "z9" in region us-east-1`},
+		{name: "unknown scaling instance type", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_types = ["i4i.large", "z9.large"]
+  }
+`), err: `unsupported scaling instance_type "z9.large" in region us-east-1`},
+		{name: "unknown availability zone", api: serveZones, config: clusterConfig(clusterBody + `
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`), err: `invalid availability zone IDs [use1-az9]; available AZ IDs for this region are: [use1-az1 use1-az4]`},
+
+		{name: "region unknown at plan", config: terraformData("region", `"mars-north-1"`) + clusterConfig(`
+  name                  = "invalid"
+  region                = terraform_data.region.output
+  node_type             = "x9.huge"
+  min_nodes             = 3
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`)},
+		{name: "node_disk_size unknown at plan", config: terraformData("disk_size", "1") + clusterConfig(clusterBody+`
+  node_disk_size = terraform_data.disk_size.output
+`)},
+		{name: "byoa_id unknown at plan", config: terraformData("byoa", "1000") + clusterConfig(clusterBody+`
+  byoa_id               = terraform_data.byoa.output
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`)},
+		{name: "known values are checked when others are unknown", config: terraformData("region", `"us-east-1"`) + clusterConfig(`
+  name           = "invalid"
+  region         = terraform_data.region.output
+  node_type      = "i4i.large"
+  min_nodes      = 3
+  scylla_version = "1.0.0"
+`), err: `unrecognized value "1.0.0" for "scylla_version" attribute`},
+		{name: "node_type is checked when node_disk_size is unknown", config: terraformData("disk_size", "468") + clusterConfig(`
+  name           = "invalid"
+  region         = "us-east-1"
+  node_type      = "x9.huge"
+  node_disk_size = terraform_data.disk_size.output
+  min_nodes      = 3
+`), err: `unsupported node_type "x9.huge" in region us-east-1`},
+	})
+}
+
 func TestProviderConfigErrors(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
@@ -333,41 +416,6 @@ func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }
 func TestMissingConfigChecks(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
-		{name: "unknown cloud", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  cloud = "ORACLE"
-`), err: `ORACLE`},
-		{name: "unknown region", xfail: "CLOUD-5786", config: clusterConfig(`
-  name      = "invalid"
-  region    = "mars-north-1"
-  node_type = "i4i.large"
-  min_nodes = 3
-`), err: `mars-north-1`},
-		{name: "unknown node_type", xfail: "CLOUD-5786", config: clusterConfig(`
-  name      = "invalid"
-  region    = "us-east-1"
-  node_type = "x9.huge"
-  min_nodes = 3
-`), err: `x9.huge`},
-		{name: "node_disk_size not of node_type", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  node_disk_size = 1
-`), err: `"i4i.large" for "node_type" and 1 for "node_disk_size"`},
-		{name: "unknown scylla_version", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  scylla_version = "1.0.0"
-`), err: `1.0.0`},
-		{name: "unknown scaling instance family", xfail: "CLOUD-5786", config: clusterConfig(scalingBody + `
-  scaling {
-    instance_families = ["z9"]
-  }
-`), err: `z9`},
-		{name: "unknown scaling instance type", xfail: "CLOUD-5786", config: clusterConfig(scalingBody + `
-  scaling {
-    instance_types = ["z9.large"]
-  }
-`), err: `z9.large`},
-		{name: "unknown availability zone", xfail: "CLOUD-5786", api: serveZones, config: clusterConfig(clusterBody + `
-  replication_factor    = 1
-  availability_zone_ids = ["use1-az9"]
-`), err: `use1-az9`},
 		{name: "unknown user_api_interface", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
   user_api_interface = "MONGODB"
 `), err: `MONGODB`},

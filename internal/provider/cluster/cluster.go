@@ -614,7 +614,7 @@ func configuredEncryptionAtRest(config cty.Value) (keyID string, configured bool
 	return value.AsString(), true
 }
 
-func resourceClusterCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+func resourceClusterCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, meta interface{}) error {
 	scaling, _ := castToNestedBlock(d.Get("scaling"))
 	_, hasMinNodes := d.GetOk("min_nodes")
 	_, hasNodeType := d.GetOk("node_type")
@@ -643,7 +643,13 @@ func resourceClusterCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ i
 		return err
 	}
 
-	return planReplicationFactorChange(d)
+	if err := planReplicationFactorChange(d); err != nil {
+		return err
+	}
+
+	// The checks above need no API call, so they come first.
+	c, _ := meta.(*scylla.Client)
+	return checkCloudData(ctx, d, c)
 }
 
 // planReplicationFactorChange makes a change of replication_factor replace the

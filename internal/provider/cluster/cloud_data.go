@@ -5,16 +5,33 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
-// clusterConfig is the configuration of a cluster: ResourceData in the create.
+// clusterConfig is the configuration of a cluster: ResourceData in the
+// create, ResourceDiff in the plan.
 type clusterConfig interface {
 	Get(key string) any
 	GetOk(key string) (any, bool)
+	GetRawConfig() cty.Value
+}
+
+// checkCloudData checks the cloud data of a new cluster at plan. For a
+// replacement, Terraform plans the new cluster as a create, so the check
+// also runs for it. An in-place update must work also when a value, such as
+// scylla_version, is no longer offered for new clusters. Unit tests that plan
+// without a client get no check.
+func checkCloudData(ctx context.Context, d *schema.ResourceDiff, c *scylla.Client) error {
+	config := d.GetRawConfig()
+	if c == nil || config.IsNull() || !config.IsKnown() || d.Id() != "" {
+		return nil
+	}
+	_, err := resolveCloudData(ctx, c, d)
+	return err
 }
 
 // cloudData is the cloud data that a cluster configuration selects.
@@ -30,14 +47,20 @@ type cloudData struct {
 
 // resolveCloudData finds the cloud data of the cluster configuration d in
 // the deployment metadata and the API. It fails for a value that ScyllaDB
-// Cloud does not have.
+// Cloud does not have. At plan, it does not check a value that the plan does
+// not know, or a value whose check needs it. The result is then partial.
 func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*cloudData, error) {
 	var (
-		cd  = &cloudData{versionID: c.Meta.ScyllaVersions.DefaultScyllaVersionID}
-		err error
+		cd     = &cloudData{versionID: c.Meta.ScyllaVersions.DefaultScyllaVersionID}
+		config = d.GetRawConfig()
+		err    error
 	)
+	known := func(name string) bool {
+		return config.IsNull() || config.GetAttr(name).IsWhollyKnown()
+	}
 
-	if version, ok := d.GetOk("scylla_version"); ok {
+	// The create uses the default version for an empty scylla_version.
+	if version, ok := d.GetOk("scylla_version"); ok && known("scylla_version") {
 		v, err := lookupVersion(c.Meta, version.(string))
 		if err != nil {
 			return nil, err
@@ -45,6 +68,9 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 		cd.versionID = v.ID
 	}
 
+	if !known("cloud") || !known("region") {
+		return cd, nil
+	}
 	if cd.provider, err = lookupCloud(c.Meta, d.Get("cloud").(string)); err != nil {
 		return nil, err
 	}
@@ -57,21 +83,26 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 		return nil, fmt.Errorf("failed to list cloud provider instances for region %q: %w", region, err)
 	}
 
-	if cd.scaling, err = expandScaling(d.Get("scaling"), region, cd.instances, cd.provider); err != nil {
-		return nil, err
-	}
-	nodeType, nodeTypeOK := d.GetOk("node_type")
-	diskSize, diskSizeOK := d.GetOk("node_disk_size")
-	if cd.scaling == nil {
-		cd.instance, err = lookupNodeType(cd.provider, cd.instances, cd.region.ExternalID, nodeType.(string), diskSize.(int))
-		if err != nil {
+	if known("scaling") {
+		if cd.scaling, err = expandScaling(d.Get("scaling"), region, cd.instances, cd.provider); err != nil {
 			return nil, err
 		}
-	} else if nodeTypeOK || diskSizeOK {
-		return nil, fmt.Errorf(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`)
+		nodeType, nodeTypeOK := d.GetOk("node_type")
+		diskSize, diskSizeOK := d.GetOk("node_disk_size")
+		if !known("node_disk_size") {
+			diskSize = 0
+		}
+		if cd.scaling == nil && known("node_type") {
+			cd.instance, err = lookupNodeType(cd.provider, cd.instances, cd.region.ExternalID, nodeType.(string), diskSize.(int))
+			if err != nil {
+				return nil, err
+			}
+		} else if cd.scaling != nil && (nodeTypeOK || diskSizeOK) {
+			return nil, fmt.Errorf(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`)
+		}
 	}
 
-	if zones, ok := d.GetOk("availability_zone_ids"); ok {
+	if zones, ok := d.GetOk("availability_zone_ids"); ok && known("availability_zone_ids") && known("byoa_id") {
 		byoaID, _ := d.GetOk("byoa_id")
 		accountID, err := cloudAccountID(ctx, c, cd.provider, int64(byoaID.(int)))
 		if err != nil {
