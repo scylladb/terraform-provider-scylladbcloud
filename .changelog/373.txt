@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_allowlist_rule: Fix `terraform destroy`, which failed when the rule was already deleted outside Terraform
+```
