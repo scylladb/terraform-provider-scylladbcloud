@@ -167,7 +167,6 @@ func callHook(t *testing.T, h hook, c *scylla.Client) (err error) {
 // delete would then find nothing, and remove the cluster from the state
 // while it still runs.
 func TestMetadataOff(t *testing.T) {
-	t.Skip("xfail CLOUD-5784: fails until the fix")
 	t.Parallel()
 
 	p := New(context.Background())
