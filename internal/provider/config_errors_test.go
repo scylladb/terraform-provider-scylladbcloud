@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"testing"
 
@@ -13,9 +14,9 @@ import (
 
 // The tests in this file plan invalid configurations with the real Terraform
 // binary and check the error that the user sees. They run without TF_ACC and
-// create nothing. The provider uses a fake API with no routes, so a plan that
-// calls the API fails the test. With metadata = false the provider sends no
-// request when it starts.
+// create nothing. The fake API serves only the deployment metadata and the
+// account ID, which the provider loads when it starts. A plan that calls the
+// API for anything else fails the test.
 
 // clusterBody is a valid Standard cluster. A test case replaces or adds
 // arguments in it.
@@ -56,6 +57,8 @@ func runConfigCases(t *testing.T, cases []configCase) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			srv := scyllatest.New(t)
+			srv.ServeMeta()
+			srv.Reply(http.MethodGet, "/account/default", map[string]int64{"accountId": scyllatest.AccountID})
 
 			providerArgs := tc.providerArgs
 			if providerArgs == "" {
@@ -64,7 +67,6 @@ func runConfigCases(t *testing.T, cases []configCase) {
 			step := resource.TestStep{
 				Config: fmt.Sprintf(`provider "scylladbcloud" {
   endpoint = %q
-  metadata = false
   %s
 }
 
