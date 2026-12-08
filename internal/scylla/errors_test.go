@@ -70,6 +70,29 @@ func TestClusterDeleteStateOf(t *testing.T) {
 	}
 }
 
+func TestIsForbiddenErr(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil error"},
+		{name: "plain error", err: errors.New("Forbidden")},
+		{name: "other api error", err: &APIError{Code: "040901"}},
+		{name: "forbidden", err: &APIError{Code: "000002"}, want: true},
+		{name: "wrapped forbidden", err: fmt.Errorf("delete rule: %w", &APIError{Code: "000002"}), want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, IsForbiddenErr(tt.err))
+		})
+	}
+}
+
 func TestIsEncryptionAtRestUnavailableErr(t *testing.T) {
 	t.Parallel()
 
