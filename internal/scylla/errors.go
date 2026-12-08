@@ -31,19 +31,6 @@ func IsDeletedErr(err error) bool {
 	return false
 }
 
-// IsClusterReadGone reports whether the result of GetCluster shows that the
-// cluster is DELETED: error 040001, or status DELETED. CLUSTER_DELETED does
-// not show it, because the API also sends it while the cluster is
-// PENDING_DELETE. Other errors, such as a 5xx or an expired token, do not
-// show that the cluster is gone. cl can be nil, for the result of a call that
-// does not read the cluster.
-func IsClusterReadGone(cl *model.Cluster, err error) bool {
-	if err != nil {
-		return IsDeletedErr(err)
-	}
-	return cl != nil && strings.EqualFold(cl.Status, "DELETED")
-}
-
 // ClusterDeleteState tells how far the delete of a cluster is.
 type ClusterDeleteState int
 
