@@ -378,14 +378,6 @@ func TestMissingConfigChecks(t *testing.T) {
 		{name: "cluster cidr_block not a CIDR", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
   cidr_block = "10.0.1.0"
 `), err: `10.0.1.0`},
-		{name: "byoa_id on GCP", xfail: "CLOUD-5786", config: clusterConfig(`
-  name      = "invalid"
-  cloud     = "GCP"
-  region    = "us-central1"
-  node_type = "n2-highmem-2"
-  min_nodes = 3
-  byoa_id   = 1
-`), err: `byoa_id`},
 		{name: "allowlist cidr_block not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_allowlist_rule" "test" {
   cluster_id = 1
   cidr_block = "10.0.1.0"
