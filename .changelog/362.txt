@@ -1,0 +1,15 @@
+```release-note:bug
+resource/scylladbcloud_cluster: Fix a destroy that ends before the cluster is deleted
+```
+
+```release-note:bug
+resource/scylladbcloud_vpc_peering: Fix a destroy that ends before the peering is deleted
+```
+
+```release-note:note
+resource/scylladbcloud_cluster: Destroy waits until the delete is complete, so a short `timeouts.delete` can expire
+```
+
+```release-note:note
+resource/scylladbcloud_vpc_peering: Destroy waits until the delete is complete, so a short `timeouts.delete` can expire
+```

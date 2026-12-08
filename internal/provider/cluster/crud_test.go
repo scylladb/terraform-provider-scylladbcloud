@@ -448,18 +448,13 @@ func TestDeleteCluster(t *testing.T) {
 		reply   scyllatest.Response
 		wantErr string
 	}{
-		{name: "queued", reply: scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "QUEUED"}}},
 		{name: "already deleted", reply: scyllatest.Response{Error: "040001"}},
-		{
-			name:    "unknown request status",
-			reply:   scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "FAILED"}},
-			wantErr: `delete cluster returned unknown status "FAILED" for the cluster request 30 for the cluster 3`,
-		},
 		{name: "API error", reply: scyllatest.Response{Error: "040802"}, wantErr: "failed to delete the cluster"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			srv := scyllatest.New(t)
+			srv.Reply(http.MethodGet, clusterPath+"/request", []model.ClusterRequest{})
 			srv.Sequence(http.MethodPost, clusterPath+"/delete", tt.reply)
 			state := providertest.State("3", map[string]string{"name": "cluster-3", "backup_retention_days": "7"})
 
@@ -476,4 +471,24 @@ func TestDeleteCluster(t *testing.T) {
 			require.Contains(t, diags[0].Summary, tt.wantErr)
 		})
 	}
+}
+
+// The API only queues a delete. Destroy waits until the delete request ends,
+// so that the cluster is gone when destroy returns.
+func TestDeleteClusterWaits(t *testing.T) {
+	t.Parallel()
+	const requestPath = "/account/1/cluster/request/30"
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodGet, clusterPath+"/request", []model.ClusterRequest{})
+	srv.Reply(http.MethodPost, clusterPath+"/delete", model.ClusterRequest{ID: 30, Status: "QUEUED"})
+	srv.Sequence(http.MethodGet, requestPath,
+		scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "IN_PROGRESS"}},
+		scyllatest.Response{Data: model.ClusterRequest{ID: 30, Status: "COMPLETED"}},
+	)
+	state := providertest.State("3", map[string]string{"name": "cluster-3"})
+
+	diags := providertest.Destroy(t, ResourceCluster(), srv.Client(t), state)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Len(t, srv.CallsTo(http.MethodGet, requestPath), 2)
 }

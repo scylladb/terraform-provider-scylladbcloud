@@ -406,24 +406,31 @@ func resourceVPCPeeringUpdate(ctx context.Context, d *schema.ResourceData, meta 
 func resourceVPCPeeringDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
-	peerID, ok := d.GetOk("vpc_peering_id")
+	v, ok := d.GetOk("vpc_peering_id")
 	if !ok {
 		return diag.Errorf("unable to read VPC peering ID from state file")
 	}
+	peerID := int64(v.(int))
 
-	clusterID, ok := d.GetOk("cluster_id")
+	v, ok = d.GetOk("cluster_id")
 	if !ok {
 		return diag.Errorf("unable to read cluster ID from state file")
 	}
+	clusterID := int64(v.(int))
 
-	err := c.DeleteClusterVPCPeering(ctx, int64(clusterID.(int)), int64(peerID.(int)))
+	r, err := c.DeleteClusterVPCPeering(ctx, clusterID, peerID)
+	if err == nil {
+		// The API only queues the delete. A replacement to the same VPC
+		// fails with 041103 "already peered" until the peering is gone.
+		err = c.AwaitClusterRequest(ctx, r.ID)
+	}
 	switch {
-	case err == nil:
+	case err == nil, scylla.IsVPCPeeringNotFoundErr(err):
 		return nil
 	case scylla.IsDeletedErr(err):
 		// The cluster was deleted. A network outlives a deleted cluster
 		// while other clusters use it, and so do its peerings.
-		return checkPeeringGone(ctx, c, d.Id(), int64(clusterID.(int)))
+		return checkPeeringGone(ctx, c, d.Id(), clusterID)
 	default:
 		return diag.Errorf("error deleting vpc peering: %s", err)
 	}

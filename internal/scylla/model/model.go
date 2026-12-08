@@ -111,6 +111,11 @@ func (r ClusterRequest) Completed() bool { return strings.EqualFold(r.Status, "C
 
 func (r ClusterRequest) Failed() bool { return strings.EqualFold(r.Status, "FAILED") }
 
+// Open reports whether the request is QUEUED or IN_PROGRESS.
+func (r ClusterRequest) Open() bool {
+	return strings.EqualFold(r.Status, "QUEUED") || strings.EqualFold(r.Status, "IN_PROGRESS")
+}
+
 // Encryption-at-rest key providers. The scylla-prefixed ones denote a
 // service-managed key, the bare ones a customer-managed key created in the
 // ScyllaDB Cloud portal.

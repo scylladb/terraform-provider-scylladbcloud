@@ -8,12 +8,69 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eapache/go-resiliency/retrier"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 )
+
+// The API only queues a peering delete. Destroy waits until the delete
+// request ends, so that a replacement to the same VPC is not rejected with
+// 041103 "already peered". A failed delete fails destroy at once. A peering
+// that is already gone (041141) is deleted.
+func TestVPCPeeringDeleteWaits(t *testing.T) {
+	t.Parallel()
+	const (
+		peerPath    = "/account/1/cluster/3/network/vpc/peer/9"
+		requestPath = "/account/1/cluster/request/12"
+	)
+	deleteRequest := func(status, description string) scyllatest.Response {
+		return scyllatest.Response{Data: model.ClusterRequest{
+			ID: 12, Status: status, RequestType: "DELETE_VPC_PEERING", ProgressDescription: description,
+		}}
+	}
+	for _, tt := range []struct {
+		name string
+		// deleted is the answer to the delete.
+		deleted scyllatest.Response
+		// polls are the answers to the polls of the delete request.
+		polls   []scyllatest.Response
+		wantErr string
+	}{
+		{name: "completes", deleted: deleteRequest("QUEUED", ""), polls: []scyllatest.Response{
+			deleteRequest("IN_PROGRESS", ""), deleteRequest("COMPLETED", ""),
+		}},
+		{name: "fails", deleted: deleteRequest("QUEUED", ""), polls: []scyllatest.Response{
+			deleteRequest("IN_PROGRESS", ""), deleteRequest("FAILED", "boom"),
+		}, wantErr: "boom"},
+		{name: "already gone", deleted: scyllatest.Response{Error: "041141"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodDelete, peerPath, tt.deleted)
+			if tt.polls != nil {
+				srv.Sequence(http.MethodGet, requestPath, tt.polls...)
+			}
+			state := providertest.State("pcx-1", map[string]string{"cluster_id": "3", "vpc_peering_id": "9"})
+
+			diags := providertest.Destroy(t, ResourceVPCPeering(), srv.Client(t), state)
+
+			if tt.wantErr == "" {
+				require.False(t, diags.HasError(), "%v", diags)
+			} else {
+				require.True(t, diags.HasError())
+				require.Contains(t, diags[0].Summary, tt.wantErr)
+			}
+			require.Len(t, srv.CallsTo(http.MethodGet, requestPath), len(tt.polls))
+		})
+	}
+}
 
 // TestVPCPeeringDeleteDeletedCluster deletes peering pcx-1 of cluster 43. The
 // API answers 040001 when cluster 43 was deleted, but the network outlives a
@@ -110,7 +167,7 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 				case "DELETE /account/7/cluster/43/network/vpc/peer/9":
 					switch tt.deleteErr {
 					case "":
-						_, _ = w.Write([]byte(`{"data":null}`))
+						_, _ = w.Write([]byte(`{"data":{"id":12,"status":"QUEUED"}}`))
 					case "040001":
 						// What the API answers for a deleted cluster.
 						w.WriteHeader(http.StatusNotFound)
@@ -119,6 +176,8 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 						w.WriteHeader(http.StatusInternalServerError)
 						_, _ = w.Write([]byte(`{"error":"` + tt.deleteErr + `"}`))
 					}
+				case "GET /account/7/cluster/request/12":
+					_, _ = w.Write([]byte(`{"data":{"id":12,"status":"COMPLETED"}}`))
 				case "GET /account/7/clusters":
 					listed.Store(true)
 					_, _ = w.Write([]byte(`{"data":{"clusters":[` + strings.Join(tt.clusters, ",") + `]}}`))
@@ -138,12 +197,13 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 			require.NoError(t, err)
 
 			client := &scylla.Client{
-				Endpoint:   endpoint,
-				Headers:    make(http.Header),
-				HTTPClient: srv.Client(),
-				Retry:      retrier.New(nil, nil),
-				RetryOnce:  retrier.New(nil, nil),
-				AccountID:  7,
+				Endpoint:     endpoint,
+				Headers:      make(http.Header),
+				HTTPClient:   srv.Client(),
+				Retry:        retrier.New(nil, nil),
+				RetryOnce:    retrier.New(nil, nil),
+				AccountID:    7,
+				PollInterval: time.Millisecond,
 			}
 
 			d := ResourceVPCPeering().TestResourceData()

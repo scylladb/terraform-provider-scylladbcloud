@@ -1,8 +1,11 @@
 package scylla
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +56,72 @@ func (c *Client) AwaitClusterRequest(ctx context.Context, requestID int64) error
 	if r.Failed() {
 		return fmt.Errorf("cluster request ID %d failed (%s at %d%%): %s",
 			r.ID, r.RequestType, r.ProgressPercent, r.ProgressDescription)
+	}
+	return nil
+}
+
+// ErrNoDeleteRequest means that a cluster has no DELETE_CLUSTER request.
+var ErrNoDeleteRequest = errors.New("the cluster has no delete request")
+
+// AwaitDeleteRequest returns once the delete request requestID of a cluster
+// has completed, or the API answers 040001 (cluster DELETED).
+func (c *Client) AwaitDeleteRequest(ctx context.Context, requestID int64) error {
+	if err := c.AwaitClusterRequest(ctx, requestID); err != nil && !IsDeletedErr(err) {
+		return err
+	}
+	return nil
+}
+
+// AwaitClusterDeleted returns once the last delete request of the cluster
+// has completed, or the API answers 040001 (cluster DELETED). It returns
+// ErrNoDeleteRequest when the cluster exists and has no delete request.
+func (c *Client) AwaitClusterDeleted(ctx context.Context, clusterID int64) error {
+	last, err := c.lastDeleteRequest(ctx, clusterID)
+	switch {
+	case IsDeletedErr(err):
+		return nil
+	case err != nil:
+		return err
+	case last == nil:
+		return ErrNoDeleteRequest
+	}
+	return c.AwaitDeleteRequest(ctx, last.ID)
+}
+
+// lastDeleteRequest returns the newest DELETE_CLUSTER request of the
+// cluster, or nil when the cluster has none.
+func (c *Client) lastDeleteRequest(ctx context.Context, clusterID int64) (*model.ClusterRequest, error) {
+	reqs, err := c.ListClusterRequest(ctx, clusterID, ListClusterRequestParams{Type: "DELETE_CLUSTER"})
+	if err != nil || len(reqs) == 0 {
+		return nil, err
+	}
+	last := slices.MaxFunc(reqs, func(a, b model.ClusterRequest) int { return cmp.Compare(a.ID, b.ID) })
+	return &last, nil
+}
+
+// DeleteClusterAndWait deletes the cluster and returns once it is DELETED.
+// The API only queues the delete, and it queues a second delete for a
+// cluster that is PENDING_DELETE. So when a delete of the cluster is still
+// QUEUED or IN_PROGRESS, for example after a destroy that timed out, it
+// waits for that delete and does not send a new one.
+func (c *Client) DeleteClusterAndWait(ctx context.Context, clusterID int64, name string, backupRetentionDays int) error {
+	r, err := c.lastDeleteRequest(ctx, clusterID)
+	switch {
+	case IsDeletedErr(err):
+		return nil
+	case err != nil:
+		return err
+	case r == nil || !r.Open():
+		r, err = c.DeleteCluster(ctx, clusterID, name, backupRetentionDays)
+		switch {
+		case IsDeletedErr(err):
+			return nil
+		case err != nil:
+			return err
+		}
+	}
+	if err := c.AwaitDeleteRequest(ctx, r.ID); err != nil {
+		return fmt.Errorf("failed to wait for the delete of cluster %d: %w", clusterID, err)
 	}
 	return nil
 }

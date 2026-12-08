@@ -95,6 +95,86 @@ func TestAwaitClusterRequestTimeout(t *testing.T) {
 	require.EqualError(t, err, "cluster request ID 7 is still IN_PROGRESS (CREATE_CLUSTER at 85%): context canceled")
 }
 
+func TestDeleteClusterAndWait(t *testing.T) {
+	t.Parallel()
+	const (
+		deletePath = "/account/1/cluster/3/delete"
+		listPath   = "/account/1/cluster/3/request"
+	)
+	queued := scyllatest.Response{Data: model.ClusterRequest{ID: 7, Status: "QUEUED"}}
+	deletes := func(reqs ...model.ClusterRequest) scyllatest.Response {
+		return scyllatest.Response{Data: reqs}
+	}
+
+	tests := []struct {
+		name string
+		// listed is the answer to the list of the delete requests.
+		listed scyllatest.Response
+		// deleted is the answer to the delete, nil when no delete is sent.
+		deleted *scyllatest.Response
+		// polls are the answers to the polls of delete request 7.
+		polls   []scyllatest.Response
+		wantErr string
+	}{
+		{name: "completes", listed: deletes(), deleted: &queued, polls: []scyllatest.Response{request("IN_PROGRESS"), request("COMPLETED")}},
+		{name: "cluster deleted during the wait", listed: deletes(), deleted: &queued, polls: []scyllatest.Response{request("IN_PROGRESS"), {Error: "040001"}}},
+		{name: "fails", listed: deletes(), deleted: &queued, polls: []scyllatest.Response{request("IN_PROGRESS"), failed("DELETE_CLUSTER", 50, "boom")}, wantErr: "boom"},
+		{name: "already deleted", listed: scyllatest.Response{Error: "040001"}},
+		{name: "deleted before the delete", listed: deletes(), deleted: &scyllatest.Response{Error: "040001"}},
+		// The API queues a second delete for a cluster that is
+		// PENDING_DELETE, so an earlier delete that still runs, for example
+		// after a destroy that timed out, gets no second delete.
+		{
+			name:   "delete in progress",
+			listed: deletes(model.ClusterRequest{ID: 6, Status: "FAILED"}, model.ClusterRequest{ID: 7, Status: "IN_PROGRESS"}),
+			polls:  []scyllatest.Response{request("IN_PROGRESS"), request("COMPLETED")},
+		},
+		{
+			name:    "earlier delete failed",
+			listed:  deletes(model.ClusterRequest{ID: 5, Status: "FAILED"}),
+			deleted: &queued,
+			polls:   []scyllatest.Response{request("COMPLETED")},
+		},
+		{
+			name:    "earlier delete cancelled",
+			listed:  deletes(model.ClusterRequest{ID: 5, Status: "CANCELLED"}),
+			deleted: &queued,
+			polls:   []scyllatest.Response{request("COMPLETED")},
+		},
+		{name: "list error", listed: scyllatest.Response{Error: "040802"}, wantErr: "040802"},
+		{name: "delete error", listed: deletes(), deleted: &scyllatest.Response{Error: "040802"}, wantErr: "040802"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			srv.Sequence(http.MethodGet, listPath, tt.listed)
+			wantDeletes := 0
+			if tt.deleted != nil {
+				srv.Sequence(http.MethodPost, deletePath, *tt.deleted)
+				wantDeletes = 1
+			}
+			if tt.polls != nil {
+				srv.Sequence(http.MethodGet, requestPath, tt.polls...)
+			}
+
+			err := srv.Client(t).DeleteClusterAndWait(context.Background(), 3, "cluster-3", 7)
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+			listed := srv.CallsTo(http.MethodGet, listPath)
+			require.Len(t, listed, 1)
+			require.Equal(t, "type=DELETE_CLUSTER", listed[0].Query)
+			require.Len(t, srv.CallsTo(http.MethodPost, deletePath), wantDeletes)
+			require.Len(t, srv.CallsTo(http.MethodGet, requestPath), len(tt.polls))
+		})
+	}
+}
+
 func TestAwaitNoInProgressRequests(t *testing.T) {
 	t.Parallel()
 	const path = "/account/1/cluster/3/request"
