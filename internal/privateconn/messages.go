@@ -141,6 +141,9 @@ func errE07(op Op, connID int64, r Result) error {
 		next = "Terraform keeps it as tainted: the next apply deletes it and creates a new connection; " +
 			"to keep it once it is ACTIVE, run \"terraform untaint\" on this resource, " +
 			"or contact ScyllaDB Cloud support with " + contact
+	case OpDelete:
+		next = "The connection stays in state; run the same Terraform command again later, " +
+			"or contact ScyllaDB Cloud support with " + contact
 	default:
 		next = "The connection stays in state; apply again later, or contact ScyllaDB Cloud support with " + contact
 	}
@@ -319,5 +322,84 @@ func warnW04(removed []string) string {
 			"or replace this connection (\"terraform apply -replace\" on this resource), "+
 			"which gives it a new service_name.",
 		strings.Join(removed, ", "),
+	)
+}
+
+func errE30(connID int64) error {
+	return fmt.Errorf(
+		"connection %d is still being created or changed (status PENDING). "+
+			"Terraform sent no delete request, because deleting it now can leave cloud resources behind. "+
+			"Run the same Terraform command again when it is ACTIVE or FAILED; "+
+			"contact ScyllaDB Cloud support if it stays PENDING",
+		connID,
+	)
+}
+
+func errE31(connID int64, code string) error {
+	return fmt.Errorf(
+		"the API refused to delete connection %d: %s (API error %s). "+
+			"The connection still exists and still accepts endpoints from its allowed principals. "+
+			"Run the same Terraform command again; if it is refused again, "+
+			"delete the interface endpoints connected to it in your AWS account, "+
+			"then contact ScyllaDB Cloud support",
+		connID,
+		changeHint(code),
+		code,
+	)
+}
+
+// errE33 tells why the status of the connection is unknown after an unclear
+// delete: readErr when the read failed, else the status of conn. The caller
+// passes exactly one of them.
+func errE33(connID int64, conn *model.Connection, readErr error) error {
+	var now string
+	if readErr != nil {
+		now = "its status could not be read afterwards: " + readErr.Error()
+	} else {
+		now = "the connection is still " + conn.Status
+	}
+
+	return fmt.Errorf(
+		"the API did not confirm the delete request for connection %d, and %s; run the same Terraform command again",
+		connID,
+		now,
+	)
+}
+
+func errE34(connID int64, r Result) error {
+	return fmt.Errorf(
+		"the delete of connection %d failed (request %d ended %s): %s. "+
+			"The connection still exists and may still accept endpoints; it stays in state. "+
+			"Delete the interface endpoints connected to it in your AWS account, "+
+			"then contact ScyllaDB Cloud support with request ID %d",
+		connID,
+		r.Req.ID,
+		r.Req.Status,
+		reason(r.Conn),
+		r.Req.ID,
+	)
+}
+
+// errE35 names the last reason only when the connection has an error object,
+// and leaves the request out of the contact when r has none.
+func errE35(connID int64, start time.Time, r Result) error {
+	seen := seenText(r)
+	if r.Conn != nil && r.Conn.Error != nil {
+		seen += "; last reason: " + reason(r.Conn)
+	}
+
+	contact := fmt.Sprintf("connection ID %d", connID)
+	if r.Req != nil && r.Req.ID != 0 {
+		contact += fmt.Sprintf(" and request ID %d", r.Req.ID)
+	}
+
+	return fmt.Errorf(
+		"timed out after %s waiting for connection %d to be deleted (%s). "+
+			"The connection stays in state and may still accept endpoints. "+
+			"Run the same Terraform command again later; contact ScyllaDB Cloud support with %s if it stays DELETING",
+		time.Since(start).Round(time.Second),
+		connID,
+		seen,
+		contact,
 	)
 }
