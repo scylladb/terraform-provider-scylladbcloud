@@ -97,7 +97,7 @@ func TestResourceClusterUpdateMinNodesInstance(t *testing.T) {
 			d := schema.TestResourceDataRaw(t, ResourceCluster().Schema, map[string]any{"min_nodes": 6})
 			d.SetId("42")
 
-			diags := resourceClusterUpdateMinNodes(t.Context(), d, client, client)
+			diags := updateMinNodes(t.Context(), d, client)
 
 			require.True(t, diags.HasError())
 			require.Contains(t, diags[0].Summary, tt.wantErr)
