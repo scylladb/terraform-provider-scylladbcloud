@@ -1,6 +1,12 @@
 // Package privateconn holds the code that private connection resources share.
 package privateconn
 
+import (
+	"time"
+
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
+)
+
 // Kind describes the connection type that a resource manages.
 type Kind struct {
 	// ResourceType is the Terraform resource type that the error texts name,
@@ -10,3 +16,55 @@ type Kind struct {
 	// such as "AWS", compared with Datacenter.CloudProvider.Name ignoring case.
 	Cloud string
 }
+
+// Op is the operation a wait belongs to.
+type Op int
+
+const (
+	OpCreate Op = iota
+	OpUpdate
+	OpDelete
+)
+
+// End tells why a wait ended.
+type End int
+
+const (
+	// EndActive means the connection is ACTIVE and no request is open.
+	EndActive End = iota + 1
+	// EndFailed means the connection is FAILED and no request is open.
+	EndFailed
+	// EndGone means the API says that the connection or its cluster is gone.
+	EndGone
+	// EndDeleting means the connection is DELETING in a create or an update
+	// wait.
+	EndDeleting
+	// EndRequestDead means the request ended without completing while the
+	// connection is still PENDING, or DELETING in a delete wait.
+	EndRequestDead
+	// EndUnknownStatus means the connection has a status that the wait does
+	// not know.
+	EndUnknownStatus
+	// EndLost means polls failed for LostAfter, or the API denied access.
+	EndLost
+	// EndTimeout means ctx ended and the last pass found none of the ends
+	// above.
+	EndTimeout
+)
+
+// Result is the outcome of a wait.
+type Result struct {
+	Conn *model.Connection     // last good answer, also on Timeout and Lost
+	Req  *model.ClusterRequest // nil when reqID is 0; ID only if never read
+	End  End
+	Err  error // last poll error
+}
+
+// The waits and limits below are variables so that tests can shorten them.
+var (
+	// LostAfter is how long polls may fail before a wait gives up.
+	LostAfter = 5 * time.Minute
+	// FinalPass bounds a read that must run even when the caller's context
+	// may have ended, such as the last pass of a wait.
+	FinalPass = 30 * time.Second
+)
