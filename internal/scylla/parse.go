@@ -76,6 +76,9 @@ func parse(p []byte, delim string, fn mapFunc) (map[string]string, error) {
 			}
 		}
 
+		if _, ok := m[key]; ok {
+			return nil, fmt.Errorf("duplicate key %q", key)
+		}
 		m[key] = value
 	}
 

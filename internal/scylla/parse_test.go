@@ -1,6 +1,7 @@
 package scylla
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,13 @@ func TestParseCodesPeerRegion(t *testing.T) {
 		if m[code] == "" {
 			t.Errorf("no message for code %s", code)
 		}
+	}
+}
+
+func TestParseDuplicateKey(t *testing.T) {
+	_, err := parse([]byte("040001\tOne\n040001\tTwo\n"), codesDelim, codesFunc)
+	if err == nil || !strings.Contains(err.Error(), `duplicate key "040001"`) {
+		t.Fatalf("parse()=%v, want a duplicate key error", err)
 	}
 }
 

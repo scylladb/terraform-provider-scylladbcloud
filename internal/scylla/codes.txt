@@ -26,7 +26,6 @@
 020302	General error login
 020303	User must be active to login
 020304	Email or password is incorrect
-020304	Email or password is incorrect
 020305	Too many failed login attempts
 020306	The password has expired
 020401	Invalid request format
@@ -39,7 +38,6 @@
 020801	Invalid request format
 020803	Password was already used
 020802	General reset password error
-020803	Password reset token is invalid or expired
 020901	Invalid request format
 020902	General change password error
 020903	Current password is incorrect
@@ -108,7 +106,6 @@
 040704	Provided CIDR range is too small
 040702	General error creating the cluster
 040703	Cluster name is already used
-040704	CIDR range is too small
 040705	CIDR does not belong to a private network
 040706	CIDR range is too big
 040707	Account is not eligible for free-tier
@@ -121,14 +118,9 @@
 040713	CIDR range overlaps a reserved network
 040715	Account cloud provider is not supported for jump start
 040716	Account is not active
-040716	Account is not active
-040717	Account is not eligible for jump start since billing is set
 040717	Account is not eligible for jump start since billing is set
 040718	Account is not eligible for jump start since there is no active cloud account
-040718	Account is not eligible for jump start since there is no active cloud account
 040719	Jump start is already used for this account
-040719	Jump start is already used for this account
-040720	Jump start is time expired
 040720	Jump start is time expired
 040721	Free trial is supported on serverless only
 040722	Account billing is not verified
@@ -148,7 +140,6 @@
 041006	Active resize request exists
 041007	Node count is not multiplication of Replication Factor
 041116	Invalid request format
-040103	Firewall rule already exist
 041107	Cluster has no VPC
 041108	Cluster has multiple VPC
 041103	Provided VPC is already peered
@@ -212,7 +203,6 @@
 0420003	Ill-formed datacenter ID
 0420004	Datacenter not found
 0420005	Datacenter does not belong to cluster
-0420002	General error getting datacenter info
 0420007	General error requesting to add data center
 0420008	Provided CIDR block overlaps with another data center
 0420009	Provided CIDR block overlaps with VPC peer
