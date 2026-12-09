@@ -16,6 +16,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -77,6 +78,33 @@ func TestCreateRuleErrors(t *testing.T) {
 			require.Len(t, srv.CallsTo(http.MethodPost, rulesPath), 1)
 		})
 	}
+}
+
+// The API stores the network of a CIDR block with host bits: 10.0.1.5/24
+// becomes 10.0.1.0/24. The create must find the rule, and the plan after the
+// read must have no change.
+func TestCreateRuleWithHostBits(t *testing.T) {
+	t.Parallel()
+	xfail.Run(t, "CLOUD-6312", func(t *xfail.T) {
+		srv := scyllatest.New(t.T)
+		srv.Reply(http.MethodPost, rulesPath, []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "10.0.1.0/24"}})
+		srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {{ID: 3}}})
+		srv.Reply(http.MethodGet, rulesPath, []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "10.0.1.0/24"}})
+		config := map[string]any{"cluster_id": 3, "cidr_block": "10.0.1.5/24"}
+		r := ResourceAllowlistRule()
+
+		state, diags := providertest.Apply(t.T, r, srv.Client(t.T), nil, config)
+		require.False(t, diags.HasError(), "%v", diags)
+		require.Equal(t, "57", state.ID)
+
+		state, diags = providertest.Read(t.T, r, srv.Client(t.T), state)
+		require.False(t, diags.HasError(), "%v", diags)
+		require.Equal(t, "10.0.1.0/24", state.Attributes["cidr_block"])
+
+		diff, err := providertest.Plan(t.T, r, srv.Client(t.T), state, config)
+		require.NoError(t, err)
+		require.True(t, diff.Empty(), "the plan has a change: %#v", diff)
+	})
 }
 
 // An imported rule starts from its ID alone, so Read must set every attribute.
