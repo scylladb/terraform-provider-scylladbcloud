@@ -1,0 +1,3 @@
+```release-note:enhancement
+resource/scylladbcloud_cluster: Support a change of `name` in place, so that a rename no longer replaces the cluster
+```
