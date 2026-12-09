@@ -67,6 +67,17 @@ func IsVPCPeeringNotFoundErr(err error) bool {
 	return false
 }
 
+// IsForbiddenErr reports whether err is API error 000002: "Forbidden". The
+// API sends it for a resource of another account, and also for an allowlist
+// rule that is not active. Thus it alone does not show that a resource is
+// gone.
+func IsForbiddenErr(err error) bool {
+	if e := new(APIError); errors.As(err, &e) && e.Code == "000002" {
+		return true
+	}
+	return false
+}
+
 // IsEncryptionDisabledErr reports whether err is API error 041201:
 // "Encryption must be enabled to retrieve cluster public certificate".
 func IsEncryptionDisabledErr(err error) bool {
