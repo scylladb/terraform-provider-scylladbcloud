@@ -28,7 +28,7 @@ output "scylladbcloud_allowlist_rule_id" {
 
 ### Required
 
-- `cidr_block` (String) Allowlisted CIDR block
+- `cidr_block` (String) Allowlisted CIDR block, for example `192.0.2.0/24`. For one IP address, use the prefix length `/32`.
 - `cluster_id` (Number) Cluster ID. Changing it replaces the rule.
 
 ### Optional

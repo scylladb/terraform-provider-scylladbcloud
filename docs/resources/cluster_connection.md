@@ -40,7 +40,7 @@ output "scylladbcloud_cluster_connection_id" {
 - `cluster_id` (Number) Cluster ID. Changing it replaces the connection.
 - `data` (Map of String) Connection Data
 - `datacenter` (String) Cluster datacenter name
-- `type` (String) Connection Type. Changing it replaces the connection. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.
+- `type` (String) Connection Type: `AWS_TGW_ATTACHMENT`, `AWS_VPC_PEERING` or `GCP_VPC_PEERING`. Changing it replaces the connection. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.
 
 ### Optional
 

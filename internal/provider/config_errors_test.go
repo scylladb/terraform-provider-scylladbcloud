@@ -8,6 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
@@ -15,8 +16,8 @@ import (
 // The tests in this file plan invalid configurations with the real Terraform
 // binary and check the error that the user sees. They run without TF_ACC and
 // create nothing. The fake API serves only the deployment metadata and the
-// account ID, which the provider loads when it starts. A plan that calls the
-// API for anything else fails the test.
+// account ID, which the provider loads when it starts, and the routes of api.
+// A plan that calls the API for anything else fails the test.
 
 // clusterBody is a valid Standard cluster. A test case replaces or adds
 // arguments in it.
@@ -45,6 +46,8 @@ type configCase struct {
 	// xfail is the ticket that adds the missing check. The case runs with
 	// xfail.Run: it must fail until the ticket is done.
 	xfail string
+	// api adds routes to the fake API.
+	api func(s *scyllatest.Server)
 }
 
 func clusterConfig(body string) string {
@@ -59,6 +62,9 @@ func runConfigCases(t *testing.T, cases []configCase) {
 			srv := scyllatest.New(t)
 			srv.ServeMeta()
 			srv.Reply(http.MethodGet, "/account/default", map[string]int64{"accountId": scyllatest.AccountID})
+			if tc.api != nil {
+				tc.api(srv)
+			}
 
 			providerArgs := tc.providerArgs
 			if providerArgs == "" {
@@ -106,18 +112,28 @@ func TestClusterConfigErrors(t *testing.T) {
 `)},
 		{name: "valid x cloud cluster", config: clusterConfig(scalingBody + `
   scaling {
-    instance_families = ["i8g"]
+    instance_families = ["i4i"]
     storage_policy {
       min_gb             = 100
       target_utilization = 0.9
     }
   }
 `)},
+		{name: "valid standard cluster with disk, version and zones", api: serveZones, config: clusterConfig(clusterBody + `
+  node_disk_size        = 468
+  scylla_version        = "2025.2.0"
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az1"]
+`)},
+		{name: "valid x cloud cluster with AWS instance types", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_types = ["i4i.large", "i4i.xlarge"]
+  }
+`)},
 		{name: "valid x cloud cluster with instance types", config: clusterConfig(scalingBody + `
-  cloud                 = "AZURE"
   backup_retention_days = 0
   scaling {
-    instance_types = ["i8g.large"]
+    instance_types = ["i4i.large"]
   }
   encryption_at_rest {
     enabled = false
@@ -222,6 +238,41 @@ func TestClusterConfigErrors(t *testing.T) {
   }
 `), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0.95`},
 
+		{name: "valid alternator cluster", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = "forbid"
+`)},
+		// The create does not send an empty user_api_interface.
+		{name: "empty user_api_interface", config: clusterConfig(clusterBody + `
+  user_api_interface = ""
+`)},
+		{name: "unknown user_api_interface", config: clusterConfig(clusterBody + `
+  user_api_interface = "MONGODB"
+`), err: `expected user_api_interface to be one of ["CQL" "ALTERNATOR"], got MONGODB`},
+		{name: "user_api_interface in lower case", config: clusterConfig(clusterBody + `
+  user_api_interface = "cql"
+`), err: `expected user_api_interface to be one of ["CQL" "ALTERNATOR"], got cql`},
+		{name: "unknown alternator_write_isolation", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = "sometimes"
+`), err: `expected alternator_write_isolation to be one of ["forbid" "only_rmw_uses_lwt" "always"] for an ALTERNATOR cluster, got "sometimes"`},
+		{name: "empty alternator_write_isolation", config: clusterConfig(clusterBody + `
+  user_api_interface         = "ALTERNATOR"
+  alternator_write_isolation = ""
+`), err: `expected alternator_write_isolation to be one of ["forbid" "only_rmw_uses_lwt" "always"] for an ALTERNATOR cluster, got ""`},
+		// The create of a CQL cluster does not send alternator_write_isolation.
+		{name: "alternator_write_isolation of a CQL cluster", config: clusterConfig(clusterBody + `
+  alternator_write_isolation = "sometimes"
+`)},
+
+		// The create does not send an empty cidr_block.
+		{name: "empty cidr_block", config: clusterConfig(clusterBody + `
+  cidr_block = ""
+`)},
+		{name: "cidr_block not a CIDR", config: clusterConfig(clusterBody + `
+  cidr_block = "10.0.1.0"
+`), err: `expected "cidr_block" to be a valid CIDR Value, got 10.0.1.0: invalid CIDR address: 10.0.1.0`},
+
 		{name: "key_id with encryption off", config: clusterConfig(clusterBody + `
   encryption_at_rest {
     enabled = false
@@ -242,12 +293,142 @@ func TestClusterConfigErrors(t *testing.T) {
 	})
 }
 
+// terraformData returns a terraform_data resource name with the HCL value
+// input. The plan does not know its output, terraform_data.<name>.output.
+func terraformData(name, input string) string {
+	return fmt.Sprintf("resource \"terraform_data\" %q {\n  input = %s\n}\n", name, input)
+}
+
+// The plan checks the cloud data against the deployment metadata and the
+// API. A value that the plan does not know is not checked.
+func TestClusterCloudDataErrors(t *testing.T) {
+	t.Parallel()
+	runConfigCases(t, []configCase{
+		{name: "unknown cloud", config: clusterConfig(clusterBody + `
+  cloud = "ORACLE"
+`), err: `unrecognized value "ORACLE" for "cloud" attribute`},
+		{name: "unknown region", config: clusterConfig(`
+  name      = "invalid"
+  region    = "mars-north-1"
+  node_type = "i4i.large"
+  min_nodes = 3
+`), err: `unrecognized value "mars-north-1" for "region" attribute`},
+		{name: "unknown node_type", config: clusterConfig(`
+  name      = "invalid"
+  region    = "us-east-1"
+  node_type = "x9.huge"
+  min_nodes = 3
+`), err: `unsupported node_type "x9.huge" in region us-east-1`},
+		{name: "node_disk_size not of node_type", config: clusterConfig(clusterBody + `
+  node_disk_size = 1
+`), err: `unrecognized value combination: "i4i.large" for "node_type" and 1 for "node_disk_size" attributes`},
+		// The create uses the default version.
+		{name: "empty scylla_version", config: clusterConfig(clusterBody + `
+  scylla_version = ""
+`)},
+		{name: "unknown scylla_version", config: clusterConfig(clusterBody + `
+  scylla_version = "1.0.0"
+`), err: `unrecognized value "1.0.0" for "scylla_version" attribute`},
+		{name: "unknown scaling instance family", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["z9"]
+  }
+`), err: `unsupported scaling instance_family "z9" in region us-east-1`},
+		{name: "unknown scaling instance type", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_types = ["i4i.large", "z9.large"]
+  }
+`), err: `unsupported scaling instance_type "z9.large" in region us-east-1`},
+		{name: "unknown availability zone", api: serveZones, config: clusterConfig(clusterBody + `
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`), err: `invalid availability zone IDs [use1-az9]; available AZ IDs for this region are: [use1-az1 use1-az4]`},
+
+		{name: "region unknown at plan", config: terraformData("region", `"mars-north-1"`) + clusterConfig(`
+  name                  = "invalid"
+  region                = terraform_data.region.output
+  node_type             = "x9.huge"
+  min_nodes             = 3
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`)},
+		{name: "node_disk_size unknown at plan", config: terraformData("disk_size", "1") + clusterConfig(clusterBody+`
+  node_disk_size = terraform_data.disk_size.output
+`)},
+		{name: "byoa_id unknown at plan", config: terraformData("byoa", "1000") + clusterConfig(clusterBody+`
+  byoa_id               = terraform_data.byoa.output
+  replication_factor    = 1
+  availability_zone_ids = ["use1-az9"]
+`)},
+		{name: "known values are checked when others are unknown", config: terraformData("region", `"us-east-1"`) + clusterConfig(`
+  name           = "invalid"
+  region         = terraform_data.region.output
+  node_type      = "i4i.large"
+  min_nodes      = 3
+  scylla_version = "1.0.0"
+`), err: `unrecognized value "1.0.0" for "scylla_version" attribute`},
+		{name: "node_type is checked when node_disk_size is unknown", config: terraformData("disk_size", "468") + clusterConfig(`
+  name           = "invalid"
+  region         = "us-east-1"
+  node_type      = "x9.huge"
+  node_disk_size = terraform_data.disk_size.output
+  min_nodes      = 3
+`), err: `unsupported node_type "x9.huge" in region us-east-1`},
+	})
+}
+
 func TestProviderConfigErrors(t *testing.T) {
 	t.Parallel()
 	runConfigCases(t, []configCase{
 		{name: "empty token", providerArgs: `token = ""`, config: clusterConfig(clusterBody), err: `token is required`},
 		{name: "trace with a line break", providerArgs: `token = "test"
   trace = "a\nb"`, config: clusterConfig(clusterBody), err: `invalid trace value`},
+	})
+}
+
+// The API stores an IP address as /32, so the create does not find a rule
+// for an IP address without a prefix length.
+func TestAllowlistRuleConfigErrors(t *testing.T) {
+	t.Parallel()
+	const rule = `resource "scylladbcloud_allowlist_rule" "test" {
+  cluster_id = 1
+  cidr_block = %q
+}
+`
+	runConfigCases(t, []configCase{
+		{name: "one IP address", config: fmt.Sprintf(rule, "10.0.1.5/32")},
+		{
+			name:   "IP address without a prefix length",
+			config: fmt.Sprintf(rule, "10.0.1.5"),
+			err:    `expected "cidr_block" to be a valid CIDR Value, got 10.0.1.5: invalid CIDR address: 10.0.1.5`,
+		},
+	})
+}
+
+func TestVPCPeeringConfigErrors(t *testing.T) {
+	t.Parallel()
+	const peering = `resource "scylladbcloud_vpc_peering" "test" {
+  cluster_id       = 1
+  datacenter       = "AWS_US_EAST_1"
+  peer_vpc_id      = "vpc-1"
+  peer_cidr_blocks = %s
+  peer_region      = "us-east-1"
+  peer_account_id  = "123456789012"
+}
+`
+	runConfigCases(t, []configCase{
+		// The API splits the list at commas.
+		{name: "CIDR blocks joined with a comma", config: fmt.Sprintf(peering, `["10.1.0.0/16,10.2.0.0/16"]`)},
+		{
+			name:   "peer_cidr_blocks not a CIDR",
+			config: fmt.Sprintf(peering, `["10.1.0.0/16", "10.2.0.0"]`),
+			err:    `expected "peer_cidr_blocks" to be a CIDR block, got "10.2.0.0"`,
+		},
+		{
+			name:   "part after a comma not a CIDR",
+			config: fmt.Sprintf(peering, `["10.1.0.0/16, 10.2.0.0/16"]`),
+			err:    `expected "peer_cidr_blocks" to be a CIDR block, got " 10.2.0.0/16"`,
+		},
 	})
 }
 
@@ -295,48 +476,7 @@ func TestConnectionConfigErrors(t *testing.T) {
   }
 }
 `, err: `type "GCP_PRIVATE_SERVICE_CONNECT" is not supported by scylladbcloud_cluster_connection`},
-	})
-}
-
-// The provider accepts these invalid values at plan, and only the API
-// rejects them at apply. Each case states the error that the plan must give:
-// the error output names the invalid value or argument.
-func TestMissingConfigChecks(t *testing.T) {
-	t.Parallel()
-	runConfigCases(t, []configCase{
-		{name: "unknown user_api_interface", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  user_api_interface = "MONGODB"
-`), err: `MONGODB`},
-		{name: "unknown alternator_write_isolation", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  user_api_interface         = "ALTERNATOR"
-  alternator_write_isolation = "sometimes"
-`), err: `sometimes`},
-		{name: "cluster cidr_block not a CIDR", xfail: "CLOUD-5786", config: clusterConfig(clusterBody + `
-  cidr_block = "10.0.1.0"
-`), err: `10.0.1.0`},
-		{name: "byoa_id on GCP", xfail: "CLOUD-5786", config: clusterConfig(`
-  name      = "invalid"
-  cloud     = "GCP"
-  region    = "us-central1"
-  node_type = "n2-highmem-2"
-  min_nodes = 3
-  byoa_id   = 1
-`), err: `byoa_id`},
-		{name: "allowlist cidr_block not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_allowlist_rule" "test" {
-  cluster_id = 1
-  cidr_block = "10.0.1.0"
-}
-`, err: `10.0.1.0`},
-		{name: "vpc peering peer_cidr_blocks not a CIDR", xfail: "CLOUD-5786", config: `resource "scylladbcloud_vpc_peering" "test" {
-  cluster_id       = 1
-  datacenter       = "AWS_US_EAST_1"
-  peer_vpc_id      = "vpc-1"
-  peer_cidr_blocks = ["10.1.0.0"]
-  peer_region      = "us-east-1"
-  peer_account_id  = "123456789012"
-}
-`, err: `10.1.0.0`},
-		{name: "unknown connection type", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
+		{name: "unknown type", config: `resource "scylladbcloud_cluster_connection" "test" {
   cluster_id = 1
   datacenter = "AWS_US_EAST_1"
   cidrlist   = ["10.1.0.0/16"]
@@ -345,16 +485,49 @@ func TestMissingConfigChecks(t *testing.T) {
     tgwid = "tgw-1"
   }
 }
-`, err: `AWS_CARRIER_PIGEON`},
-		{name: "unknown connection datacenter", xfail: "CLOUD-5786", config: `resource "scylladbcloud_cluster_connection" "test" {
-  cluster_id = 1
-  datacenter = "MARS_NORTH_1"
+`, err: `unknown type "AWS_CARRIER_PIGEON", expected one of: AWS_TGW_ATTACHMENT, AWS_VPC_PEERING, GCP_VPC_PEERING`},
+	})
+}
+
+// The plan reads the datacenters of the cluster to check the connection
+// datacenter.
+func TestConnectionDatacenterErrors(t *testing.T) {
+	t.Parallel()
+	const connection = `resource "scylladbcloud_cluster_connection" "test" {
+  cluster_id = %s
+  datacenter = %q
   cidrlist   = ["10.1.0.0/16"]
   type       = "AWS_TGW_ATTACHMENT"
   data = {
     tgwid = "tgw-1"
   }
 }
-`, err: `MARS_NORTH_1`},
+`
+	runConfigCases(t, []configCase{
+		{
+			name: "valid datacenter", api: serveDatacenters,
+			config: fmt.Sprintf(connection, "1", "aws_us_east_1"),
+		},
+		{
+			name: "unknown datacenter", api: serveDatacenters,
+			config: fmt.Sprintf(connection, "1", "MARS_NORTH_1"),
+			err:    `unknown datacenter "MARS_NORTH_1" for cluster 1, expected one of: AWS_US_EAST_1`,
+		},
+		{
+			name:   "cluster_id unknown at plan",
+			config: terraformData("cluster", "1") + fmt.Sprintf(connection, "terraform_data.cluster.output", "MARS_NORTH_1"),
+		},
 	})
 }
+
+// serveZones answers the AWS cloud account 7 of ScyllaDB and its zones
+// use1-az1 and use1-az4.
+func serveZones(s *scyllatest.Server) {
+	s.Reply(http.MethodGet, fmt.Sprintf("/account/%d/cloud-account", scyllatest.AccountID), []model.CloudAccount{
+		{ID: 7, CloudProviderID: scyllatest.AWSProviderID, Owner: "Scylla", State: "ACTIVE"},
+	})
+	s.ServeZones(7, "use1-az1", "use1-az4")
+}
+
+// serveDatacenters answers the datacenters of cluster 1: AWS_US_EAST_1.
+func serveDatacenters(s *scyllatest.Server) { s.ServeDatacenters(1) }

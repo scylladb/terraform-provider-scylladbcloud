@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,8 @@ func ResourceClusterConnection() *schema.Resource {
 			},
 		},
 
+		CustomizeDiff: checkDatacenter,
+
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(clusterConnectionRetryTimeout),
 			Update: schema.DefaultTimeout(clusterConnectionRetryTimeout),
@@ -114,7 +117,8 @@ func ResourceClusterConnection() *schema.Resource {
 				},
 			},
 			"type": {
-				Description: "Connection Type. Changing it replaces the connection. `AWS_PRIVATE_LINK` and " +
+				Description: "Connection Type: `AWS_TGW_ATTACHMENT`, `AWS_VPC_PEERING` or `GCP_VPC_PEERING`. " +
+					"Changing it replaces the connection. `AWS_PRIVATE_LINK` and " +
 					"`GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.",
 				Required:         true,
 				ForceNew:         true,
@@ -178,19 +182,14 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 		return diag.Errorf("error reading clusters: %s", err)
 	}
 
-	for _, dc := range dcs {
-		if strings.EqualFold(dc.Name, dcName) {
-			r.ClusterDCID = dc.ID
-			p = c.Meta.ProviderByID(dc.CloudProviderID)
-			if p == nil {
-				return diag.Errorf("unable to find cloud provider with id=%d", dc.CloudProviderID)
-			}
-			break
-		}
-	}
-
-	if r.ClusterDCID == 0 {
+	dc := findDatacenter(dcs, dcName)
+	if dc == nil {
 		return diag.Errorf("unable to find %q datacenter", dcName)
+	}
+	r.ClusterDCID = dc.ID
+	p = c.Meta.ProviderByID(dc.CloudProviderID)
+	if p == nil {
+		return diag.Errorf("unable to find cloud provider with id=%d", dc.CloudProviderID)
 	}
 
 	if !cidrListOK {
@@ -237,10 +236,63 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	return diag.FromErr(s.Err())
 }
 
+// findDatacenter returns the datacenter of dcs with the name name, in any
+// letter case, or nil.
+func findDatacenter(dcs []model.Datacenter, name string) *model.Datacenter {
+	for i := range dcs {
+		if strings.EqualFold(dcs[i].Name, name) {
+			return &dcs[i]
+		}
+	}
+	return nil
+}
+
+// checkDatacenter checks that the cluster has the configured datacenter. It
+// checks only a new connection. A change of cluster_id or datacenter
+// replaces the connection, and Terraform plans the new connection again as a
+// create. It does no check when the plan does not know cluster_id or
+// datacenter, for example for a cluster that the apply creates. Unit tests
+// that plan without a client get no check.
+func checkDatacenter(ctx context.Context, d *schema.ResourceDiff, meta any) error {
+	c, _ := meta.(*scylla.Client)
+	config := d.GetRawConfig()
+	if c == nil || config.IsNull() || !config.IsKnown() || d.Id() != "" {
+		return nil
+	}
+
+	clusterIDVal, dcNameVal := config.GetAttr("cluster_id"), config.GetAttr("datacenter")
+	if !clusterIDVal.IsKnown() || clusterIDVal.IsNull() || !dcNameVal.IsKnown() || dcNameVal.IsNull() {
+		return nil
+	}
+	clusterID, _ := clusterIDVal.AsBigFloat().Int64()
+	dcName := dcNameVal.AsString()
+
+	dcs, err := c.ListDataCenters(ctx, clusterID)
+	if err != nil {
+		return fmt.Errorf("failed to read the datacenters of cluster %d: %w", clusterID, err)
+	}
+
+	if findDatacenter(dcs, dcName) != nil {
+		return nil
+	}
+	names := make([]string, 0, len(dcs))
+	for _, dc := range dcs {
+		names = append(names, dc.Name)
+	}
+	return fmt.Errorf("unknown datacenter %q for cluster %d, expected one of: %s", dcName, clusterID, strings.Join(names, ", "))
+}
+
+// connectionTypes are the types that the resource supports. The API also has
+// the private connection types AWS_PRIVATE_LINK and
+// GCP_PRIVATE_SERVICE_CONNECT.
+var connectionTypes = []string{"AWS_TGW_ATTACHMENT", "AWS_VPC_PEERING", "GCP_VPC_PEERING"}
+
 func checkConnectionType(connType string) error {
-	switch connType {
-	case "AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT":
+	switch {
+	case connType == "AWS_PRIVATE_LINK", connType == "GCP_PRIVATE_SERVICE_CONNECT":
 		return fmt.Errorf("type %q is not supported by scylladbcloud_cluster_connection", connType)
+	case !slices.Contains(connectionTypes, connType):
+		return fmt.Errorf("unknown type %q, expected one of: %s", connType, strings.Join(connectionTypes, ", "))
 	}
 	return nil
 }

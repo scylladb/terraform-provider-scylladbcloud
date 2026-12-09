@@ -1,0 +1,15 @@
+```release-note:enhancement
+resource/scylladbcloud_cluster: Validate more values at plan, such as `region`, `node_type` and `scylla_version`
+```
+
+```release-note:enhancement
+resource/scylladbcloud_allowlist_rule: Validate the format of `cidr_block` at plan
+```
+
+```release-note:enhancement
+resource/scylladbcloud_vpc_peering: Validate the format of `peer_cidr_blocks` at plan
+```
+
+```release-note:enhancement
+resource/scylladbcloud_cluster_connection: Validate `type` and `datacenter` at plan
+```

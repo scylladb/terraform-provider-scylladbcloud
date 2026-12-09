@@ -1,11 +1,13 @@
 package cluster
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
@@ -172,9 +174,7 @@ func TestCreateClusterAvailabilityZones(t *testing.T) {
 		{ID: 5, CloudProviderID: scyllatest.AWSProviderID, Owner: "Customer", State: "ACTIVE"},
 		{ID: 6, CloudProviderID: scyllatest.AWSProviderID, Owner: "Scylla", State: "ACTIVE"},
 	})
-	srv.Reply(http.MethodGet, "/account/1/cloud-account/6/region/1/zones", []map[string]string{
-		{"id": "use1-az1"}, {"id": "use1-az2"}, {"id": "use1-az4"},
-	})
+	srv.ServeZones(6, "use1-az1", "use1-az2", "use1-az4")
 	srv.Reply(http.MethodPost, createPath, map[string]any{"requestId": createRequestID})
 	srv.ServeRequest(createRequestID, 3, "COMPLETED")
 	cl := scyllatest.Cluster(3)
@@ -196,6 +196,8 @@ func TestCreateClusterAvailabilityZones(t *testing.T) {
 }
 
 // A configuration that the API cannot take fails before the create request.
+// The plan checks these values when it knows them, so the test calls the
+// create without a plan, as for a value that the plan did not know.
 func TestCreateClusterInvalidConfig(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -222,11 +224,15 @@ func TestCreateClusterInvalidConfig(t *testing.T) {
 				config[k] = v
 			}
 
-			state, diags := providertest.Apply(t, ResourceCluster(), c, nil, config)
+			r := ResourceCluster()
+			d := schema.TestResourceDataRaw(t, r.Schema, config)
+
+			diags := r.CreateContext(context.Background(), d, c)
 
 			require.True(t, diags.HasError())
 			require.Contains(t, diags[0].Summary, tt.wantErr)
-			require.Nil(t, state)
+			require.Empty(t, d.Id())
+			require.Empty(t, srv.CallsTo(http.MethodPost, createPath))
 		})
 	}
 }

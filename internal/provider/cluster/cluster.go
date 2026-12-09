@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 const (
@@ -104,6 +105,43 @@ func validateConfiguredAvailabilityZones(d *schema.ResourceDiff) error {
 		)
 	}
 	return nil
+}
+
+// alternatorWriteIsolations are the values of alternator_write_isolation that
+// the API accepts for a new ALTERNATOR cluster.
+var alternatorWriteIsolations = []string{"forbid", "only_rmw_uses_lwt", "always"}
+
+// validateAlternatorWriteIsolation checks alternator_write_isolation of a new
+// ALTERNATOR cluster, as the API does. An old cluster can have other values,
+// such as an empty one.
+func validateAlternatorWriteIsolation(d *schema.ResourceDiff) error {
+	config := d.GetRawConfig()
+	if config.IsNull() || !config.IsKnown() || d.Id() != "" {
+		return nil
+	}
+	if !config.GetAttr("user_api_interface").IsKnown() || !config.GetAttr("alternator_write_isolation").IsKnown() {
+		return nil
+	}
+	if d.Get("user_api_interface").(string) != "ALTERNATOR" {
+		return nil
+	}
+	isolation := d.Get("alternator_write_isolation").(string)
+	if slices.Contains(alternatorWriteIsolations, isolation) {
+		return nil
+	}
+	return fmt.Errorf("expected alternator_write_isolation to be one of %q for an ALTERNATOR cluster, got %q",
+		alternatorWriteIsolations, isolation)
+}
+
+// emptyOr accepts an empty string, which the create does not send, and checks
+// other values with f.
+func emptyOr(f func(any, string) ([]string, []error)) func(any, string) ([]string, []error) {
+	return func(v any, k string) ([]string, []error) {
+		if s, ok := v.(string); ok && s == "" {
+			return nil, nil
+		}
+		return f(v, k)
+	}
 }
 
 // plannedReplicationFactor returns the replication factor from the config. If
@@ -198,17 +236,17 @@ func expandScaling(raw interface{}, region string, instances []model.CloudProvid
 	}
 
 	for _, family := range scaling.InstanceFamilies {
-		if i := cloudProvider.InstanceByFamilyNameFromInstances(family, instances); i == nil {
-			return nil, fmt.Errorf("unsupported scaling instance_family %q in region %s", family, region)
+		if err := lookupInstanceFamily(cloudProvider, instances, region, family); err != nil {
+			return nil, err
 		}
 	}
 
 	if instanceTypes := castToStringList(block["instance_types"]); len(instanceTypes) > 0 {
 		scaling.InstanceTypeIDs = make([]int64, 0, len(instanceTypes))
 		for _, instanceType := range instanceTypes {
-			instance := cloudProvider.InstanceByNameFromInstances(instanceType, instances)
-			if instance == nil {
-				return nil, fmt.Errorf("unsupported scaling instance_type %q in region %s", instanceType, region)
+			instance, err := lookupInstanceType(cloudProvider, instances, region, instanceType)
+			if err != nil {
+				return nil, err
 			}
 			scaling.InstanceTypeIDs = append(scaling.InstanceTypeIDs, instance.ID)
 		}
@@ -614,7 +652,7 @@ func configuredEncryptionAtRest(config cty.Value) (keyID string, configured bool
 	return value.AsString(), true
 }
 
-func resourceClusterCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+func resourceClusterCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, meta interface{}) error {
 	scaling, _ := castToNestedBlock(d.Get("scaling"))
 	_, hasMinNodes := d.GetOk("min_nodes")
 	_, hasNodeType := d.GetOk("node_type")
@@ -643,7 +681,17 @@ func resourceClusterCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ i
 		return err
 	}
 
-	return planReplicationFactorChange(d)
+	if err := validateAlternatorWriteIsolation(d); err != nil {
+		return err
+	}
+
+	if err := planReplicationFactorChange(d); err != nil {
+		return err
+	}
+
+	// The checks above need no API call, so they come first.
+	c, _ := meta.(*scylla.Client)
+	return checkCloudData(ctx, d, c)
 }
 
 // planReplicationFactorChange makes a change of replication_factor replace the
@@ -761,18 +809,20 @@ func ResourceCluster() *schema.Resource {
 				Type:        schema.TypeInt,
 			},
 			"user_api_interface": {
-				Description: "The type of user API interface. Valid values are CQL or ALTERNATOR.",
-				Optional:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
-				Default:     "CQL",
+				Description:      "The type of user API interface. Valid values are CQL or ALTERNATOR.",
+				Optional:         true,
+				ForceNew:         true,
+				Type:             schema.TypeString,
+				Default:          "CQL",
+				ValidateDiagFunc: validation.ToDiagFunc(emptyOr(validation.StringInSlice([]string{"CQL", "ALTERNATOR"}, false))),
 			},
 			"alternator_write_isolation": {
-				Description: "The write isolation policy. Used only for the ALTERNATOR API interface.",
-				Optional:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
-				Default:     "only_rmw_uses_lwt",
+				Description: "The write isolation policy. Used only for the ALTERNATOR API interface. " +
+					"Valid values are forbid, only_rmw_uses_lwt and always.",
+				Optional: true,
+				ForceNew: true,
+				Type:     schema.TypeString,
+				Default:  "only_rmw_uses_lwt",
 				// A CQL cluster does not use the value, so a change must not
 				// replace it. An imported CQL cluster has no value in state.
 				DiffSuppressFunc: func(_, _, _ string, d *schema.ResourceData) bool {
@@ -866,11 +916,12 @@ func ResourceCluster() *schema.Resource {
 				Set:         schema.HashString,
 			},
 			"cidr_block": {
-				Description: "The CIDR block for the cluster network.",
-				Optional:    true,
-				Computed:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
+				Description:      "The CIDR block for the cluster network, for example `172.31.0.0/16`.",
+				Optional:         true,
+				Computed:         true,
+				ForceNew:         true,
+				Type:             schema.TypeString,
+				ValidateDiagFunc: validation.ToDiagFunc(emptyOr(validation.IsCIDR)),
 			},
 			"scylla_version": {
 				Description: "Scylla version. The latest version will be used by default.",
@@ -998,15 +1049,9 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 			EnableDNSAssociation: d.Get("enable_dns").(bool),
 			Placement:            "true",
 		}
-		cloud                        = d.Get("cloud").(string)
-		cidr, cidrOK                 = d.GetOk("cidr_block")
-		byoa, byoaOK                 = d.GetOk("byoa_id")
-		region                       = d.Get("region").(string)
-		nodeType, nodeTypeOK         = d.GetOk("node_type")
-		scaling                      *model.Scaling
-		version, versionOK           = d.GetOk("scylla_version")
-		enableVpcPeering             = d.Get("enable_vpc_peering").(bool)
-		nodeDiskSize, nodeDiskSizeOK = d.GetOk("node_disk_size")
+		cidr, cidrOK     = d.GetOk("cidr_block")
+		byoa, byoaOK     = d.GetOk("byoa_id")
+		enableVpcPeering = d.Get("enable_vpc_peering").(bool)
 	)
 
 	if !enableVpcPeering {
@@ -1032,108 +1077,26 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 		}
 	}
 
-	cloudProvider := scyllaClient.Meta.ProviderByName(cloud)
-	if cloudProvider == nil {
-		return diag.Errorf(`unrecognized value %q for "cloud" attribute`, cloud)
-	}
-
 	clusterCreateRequest.CidrBlock = cidr.(string)
 
+	cd, err := resolveCloudData(ctx, scyllaClient, d)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	cloudProvider, instances := cd.provider, cd.instances
 	clusterCreateRequest.CloudProviderID = cloudProvider.CloudProvider.ID
-
-	mr := cloudProvider.RegionByName(region)
-	if mr != nil {
-		clusterCreateRequest.RegionID = mr.ID
-	} else {
-		return diag.Errorf(`unrecognized value %q for "region" attribute`, region)
+	clusterCreateRequest.RegionID = cd.region.ID
+	clusterCreateRequest.Scaling = cd.scaling
+	if cd.instance != nil {
+		clusterCreateRequest.InstanceID = cd.instance.ID
+		clusterCreateRequest.NumberOfNodes = int64(d.Get("min_nodes").(int))
 	}
+	clusterCreateRequest.AvailabilityZoneIDs = cd.zones
+	clusterCreateRequest.ScyllaVersionID = cd.versionID
 
-	instances, err := scyllaClient.ListCloudProviderInstancesPerRegion(ctx, cloudProvider.CloudProvider.ID, mr.ID)
-	if err != nil {
-		return diag.Errorf("failed to list cloud provider instances for region %q: %s", region, err)
-	}
-
-	clusterCreateRequest.EncryptionAtRest, err = expandEncryptionAtRest(cloud, d.Get("encryption_at_rest"))
+	clusterCreateRequest.EncryptionAtRest, err = expandEncryptionAtRest(d.Get("cloud").(string), d.Get("encryption_at_rest"))
 	if err != nil {
 		return diag.FromErr(err)
-	}
-
-	scaling, err = expandScaling(d.Get("scaling"), region, instances, cloudProvider)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
-	if scaling != nil {
-		clusterCreateRequest.Scaling = scaling
-	} else {
-		minNodes := d.Get("min_nodes").(int)
-		clusterCreateRequest.NumberOfNodes = int64(minNodes)
-	}
-
-	var mi *model.CloudProviderInstance
-	if scaling == nil {
-		nodeTypeStr := nodeType.(string)
-		if nodeDiskSizeOK {
-			if mi = cloudProvider.InstanceByNameAndDiskSizeFromInstances(nodeTypeStr, nodeDiskSize.(int), instances); mi == nil {
-				return diag.Errorf(
-					`unrecognized value combination: %q for "node_type" and %d for "node_disk_size" attributes`,
-					nodeTypeStr,
-					nodeDiskSize,
-				)
-			}
-		} else {
-			if mi = cloudProvider.InstanceByNameFromInstances(nodeTypeStr, instances); mi == nil {
-				return diag.Errorf(`unsupported node_type %q in region %s`, nodeTypeStr, mr.ExternalID)
-			}
-		}
-
-		clusterCreateRequest.InstanceID = mi.ID
-	} else if nodeDiskSizeOK || nodeTypeOK {
-		return diag.Errorf(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`)
-	}
-
-	// Handle availability zone IDs
-	if azIDs, ok := d.GetOk("availability_zone_ids"); ok {
-		// Figure out the cloud account ID; it's either BYOA or Scylla Account.
-		// If cloudAccountID is 0, we look up the active cloud account owned by Scylla.
-		cloudAccountID := clusterCreateRequest.AccountCredentialID
-		if cloudAccountID == 0 {
-			cloudAccounts, err := scyllaClient.ListCloudAccounts(ctx)
-			if err != nil {
-				return diag.Errorf("failed to list cloud accounts: %s", err)
-			}
-
-			ca := model.FindScyllaCloudAccount(cloudAccounts, cloudProvider.CloudProvider.ID)
-			if ca == nil {
-				return diag.Errorf(
-					"no active Scylla-owned cloud account found for cloud provider %q (ID %d)",
-					cloud, cloudProvider.CloudProvider.ID,
-				)
-			}
-			cloudAccountID = ca.ID
-		}
-
-		azIDsSet := azIDs.(*schema.Set)
-
-		var azIDList []string
-		for _, v := range azIDsSet.List() {
-			azIDList = append(azIDList, v.(string))
-		}
-		slices.Sort(azIDList)
-
-		if err := validateAvailabilityZoneIDs(ctx, scyllaClient, cloudAccountID, mr.ID, azIDList); err != nil {
-			return diag.FromErr(err)
-		}
-
-		clusterCreateRequest.AvailabilityZoneIDs = azIDList
-	}
-
-	if !versionOK {
-		clusterCreateRequest.ScyllaVersionID = scyllaClient.Meta.ScyllaVersions.DefaultScyllaVersionID
-	} else if mv := scyllaClient.Meta.VersionByName(version.(string)); mv != nil {
-		clusterCreateRequest.ScyllaVersionID = mv.ID
-	} else {
-		return diag.Errorf(`unrecognized value %q for "scylla_version" attribute`, version)
 	}
 
 	_, encryptionConfigured := configuredEncryptionAtRest(d.GetRawConfig())

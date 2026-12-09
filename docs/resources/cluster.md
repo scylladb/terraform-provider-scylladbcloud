@@ -61,11 +61,11 @@ output "scylladbcloud_cluster_encryption_key_provider" {
 
 ### Optional
 
-- `alternator_write_isolation` (String) The write isolation policy. Used only for the ALTERNATOR API interface.
+- `alternator_write_isolation` (String) The write isolation policy. Used only for the ALTERNATOR API interface. Valid values are forbid, only_rmw_uses_lwt and always.
 - `availability_zone_ids` (Set of String) Availability zone IDs where cluster nodes are provisioned (e.g. ["use1-az1", "use1-az4", "use1-az5"]). Each rack goes in one zone, and the number of racks is the replication factor. Provide at most replication_factor distinct zone IDs. With fewer zones than racks, some zones get more than one rack. If omitted, zones are selected automatically. After refreshing state with terraform refresh, you can read back the IDs that were assigned.
 - `backup_retention_days` (Number) The number of days to retain backups after deleting the cluster between 0 and 60. If set to 0, backups are deleted immediately. Defaults to 1 to prevent accidental data loss.
 - `byoa_id` (Number) The ID of your account (BYOA) in ScyllaDB Cloud (only for AWS).
-- `cidr_block` (String) The CIDR block for the cluster network.
+- `cidr_block` (String) The CIDR block for the cluster network, for example `172.31.0.0/16`.
 - `cloud` (String) The cloud provider. Accepted values: AWS, GCP.
 - `enable_dns` (Boolean) Whether to enable DNS for the cluster.
 - `enable_vpc_peering` (Boolean) Whether to enable VPC peering for the cluster.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 const (
@@ -47,10 +48,11 @@ func ResourceAllowlistRule() *schema.Resource {
 				Type:        schema.TypeInt,
 			},
 			"cidr_block": {
-				Description: "Allowlisted CIDR block",
-				Required:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
+				Description:      "Allowlisted CIDR block, for example `192.0.2.0/24`. For one IP address, use the prefix length `/32`.",
+				Required:         true,
+				ForceNew:         true,
+				Type:             schema.TypeString,
+				ValidateDiagFunc: validation.ToDiagFunc(validation.IsCIDR),
 			},
 			"rule_id": {
 				Description: "Rule ID",
