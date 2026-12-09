@@ -1,10 +1,8 @@
 # source siren/restapi/md/api.md
+# One line per API error code: the code, a tab, the message. Keep the
+# lines sorted by code.
 000001	Too Many Requests
 000002	Forbidden
-020001	Unauthorized
-020002	Bad Request
-020005	Unauthorized
-020006	Unauthorized
 010101	Error retrieving default account
 010201	Error retrieving account info
 010301	Error retrieving countries
@@ -14,9 +12,12 @@
 010501	Error getting account active credentials
 010601	Error sending cross account request
 010701	Error getting permissions
-041118	Operation is not allowed
 010801	Invalid 'type' query parameter
 010802	Invalid 'status' query parameter
+020001	Unauthorized
+020002	Bad Request
+020005	Unauthorized
+020006	Unauthorized
 020101	Invalid request format
 020102	Error creating user
 020104	Email domain not allowed
@@ -36,8 +37,8 @@
 020701	Invalid request format
 020702	General password reset error
 020801	Invalid request format
-020803	Password was already used
 020802	General reset password error
+020803	Password was already used
 020901	Invalid request format
 020902	General change password error
 020903	Current password is incorrect
@@ -87,10 +88,10 @@
 022001	User is not found
 030101	Invalid request format
 030102	Error adding billing card
-030401	Error getting billing card info
 030201	Error retrieving billing info
 030202	Error adding account billing info
 030301	Error getting account billing info
+030401	Error getting billing card info
 040101	Invalid request format
 040102	General error with adding a new firewall rule
 040103	Firewall rule already exist
@@ -103,9 +104,9 @@
 040502	General error with retrieving the cluster extended info
 040601	General error with retrieving the clusters list
 040701	Invalid request format
-040704	Provided CIDR range is too small
 040702	General error creating the cluster
 040703	Cluster name is already used
+040704	Provided CIDR range is too small
 040705	CIDR does not belong to a private network
 040706	CIDR range is too big
 040707	Account is not eligible for free-tier
@@ -113,9 +114,9 @@
 040709	Instance type not eligible for free tier cluster
 040710	Invalid billing status
 040711	Given service version requires AlternatorWriteIsolation
-040714	CIDR range is too big, the prefix must be at least /16
 040712	Cluster name is invalid
 040713	CIDR range overlaps a reserved network
+040714	CIDR range is too big, the prefix must be at least /16
 040715	Account cloud provider is not supported for jump start
 040716	Account is not active
 040717	Account is not eligible for jump start since billing is set
@@ -139,32 +140,33 @@
 041005	Resizing by this number of nodes is not permitted. Please contact support for assistance
 041006	Active resize request exists
 041007	Node count is not multiplication of Replication Factor
-041116	Invalid request format
+041101	Invalid request format
+041102	Provided CIDR block overlaps with target VPC
+041103	Provided VPC is already peered
+041104	The cluster does not have VPC peering enabled
+041105	Provided VPC ID is invalid
+041106	Provided Account ID is invalid
 041107	Cluster has no VPC
 041108	Cluster has multiple VPC
-041103	Provided VPC is already peered
-041115	Missing peer region ID or name
-041122	Invalid peer VPC region name
-041123	Unknown peer VPC region
-041124	Region and RegionID refer to different regions
-041125	General error validating the peer VPC region
-041102	Provided CIDR block overlaps with target VPC
 041109	CIDR range overlaps a reserved network
-041101	Invalid request format
 041111	General error creating VPC peering connection
 041112	Invalid firewall rule
 041113	CIDR range is too big, the prefix must be at least /16
 041114	Invalid request parameter
-041105	Provided VPC ID is invalid
-041106	Provided Account ID is invalid
+041115	Missing peer region ID or name
+041116	Invalid request format
 041117	General cloud API error
+041118	Operation is not allowed
 041120	General error listing VPC peering connections
+041122	Invalid peer VPC region name
+041123	Unknown peer VPC region
+041124	Region and RegionID refer to different regions
+041125	General error validating the peer VPC region
 041130	General error deleting VPC peering connection
 041140	General error describing VPC peering connection
-041150	General error getting cluster VPC list
-041104	The cluster does not have VPC peering enabled
 041141	VPC peering connection not found
 041142	General error reading VPC peering connection
+041150	General error getting cluster VPC list
 041160	General error requesting prometheus proxy
 041170	General error getting prometheus proxy tokens
 041171	Prometheus proxy tokens not found
@@ -203,6 +205,7 @@
 0420003	Ill-formed datacenter ID
 0420004	Datacenter not found
 0420005	Datacenter does not belong to cluster
+0420006	Datacenter is not active
 0420007	General error requesting to add data center
 0420008	Provided CIDR block overlaps with another data center
 0420009	Provided CIDR block overlaps with VPC peer
@@ -211,7 +214,6 @@
 0420012	CIDR does not belong to a private network
 0420014	CIDR range overlaps a reserved network
 0420015	General error creating datacenter rescale request
-0420006	Datacenter is not active
 0420017	Current and new sizes are the same
 0420018	Free tier clusters cannot be rescaled
 0420019	Development clusters cannot be rescaled
