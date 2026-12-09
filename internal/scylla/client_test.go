@@ -11,6 +11,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 // The provider resolves the names in the configuration to API IDs with the
@@ -162,4 +163,21 @@ func TestAPIErrors(t *testing.T) {
 			require.Equal(t, tt.notFound, scylla.IsNotFound(err))
 		})
 	}
+}
+
+// The API sends only the error code. The provider must show the message of
+// a code that its API calls can get, such as 040758 of a cluster create.
+func TestAPIErrorMessage(t *testing.T) {
+	t.Parallel()
+	xfail.Run(t, "CLOUD-5787", func(t *xfail.T) {
+		srv := scyllatest.New(t.T)
+		srv.Error(http.MethodPost, "/account/1/cluster", "040758")
+
+		_, err := srv.Client(t.T).CreateCluster(context.Background(), &model.ClusterCreateRequest{ClusterName: "test"})
+
+		var apiErr *scylla.APIError
+		require.ErrorAs(t, err, &apiErr)
+		require.Equal(t, "040758", apiErr.Code)
+		require.Equal(t, "The ScyllaDB version does not support the selected instance type", apiErr.Message)
+	})
 }
