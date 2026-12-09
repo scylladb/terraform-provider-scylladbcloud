@@ -99,7 +99,7 @@ func Create(
 	case EndTimeout:
 		return r.Conn, nil, errE08(connID, start, r)
 	default:
-		return r.Conn, nil, errE07(connID, r)
+		return r.Conn, nil, errE07(OpCreate, connID, r)
 	}
 }
 

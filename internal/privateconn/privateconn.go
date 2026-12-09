@@ -63,6 +63,18 @@ type Result struct {
 	Err  error // last poll error
 }
 
+// Desired is the state that an update applies. Update calls both functions,
+// so both must be set.
+type Desired struct {
+	Name string
+	// Data is what Update sends; TLS stays nil (tls is ForceNew).
+	Data       model.ConnectionSettings
+	DataInSync func(model.ConnectionData) bool // set compare of the access list
+	// Removed returns the access list entries that the connection has and
+	// Data lacks.
+	Removed func(model.ConnectionData) []string
+}
+
 // The waits and limits below are variables so that tests can shorten them.
 var (
 	// LostAfter is how long polls may fail before a wait gives up.

@@ -109,7 +109,9 @@ func errE06(connID int64, r Result) error {
 	)
 }
 
-func errE07(connID int64, r Result) error {
+// errE07 reads Req, Conn and Err of r, never End, so that a caller can pass a
+// Result that holds only a connection. What state keeps depends on op.
+func errE07(op Op, connID int64, r Result) error {
 	var seen []string
 	if r.Req != nil && r.Req.Status != "" {
 		seen = append(seen, fmt.Sprintf("request %d is %s", r.Req.ID, r.Req.Status))
@@ -133,14 +135,21 @@ func errE07(connID int64, r Result) error {
 		contact += fmt.Sprintf(" and request ID %d", r.Req.ID)
 	}
 
+	var next string
+	switch op {
+	case OpCreate:
+		next = "Terraform keeps it as tainted: the next apply deletes it and creates a new connection; " +
+			"to keep it once it is ACTIVE, run \"terraform untaint\" on this resource, " +
+			"or contact ScyllaDB Cloud support with " + contact
+	default:
+		next = "The connection stays in state; apply again later, or contact ScyllaDB Cloud support with " + contact
+	}
+
 	return fmt.Errorf(
-		"cannot tell the state of connection %d: %s. The operation may still be running. "+
-			"Terraform keeps it as tainted: the next apply deletes it and creates a new connection; "+
-			"to keep it once it is ACTIVE, run \"terraform untaint\" on this resource, "+
-			"or contact ScyllaDB Cloud support with %s",
+		"cannot tell the state of connection %d: %s. The operation may still be running. %s",
 		connID,
 		strings.Join(seen, ", "),
-		contact,
+		next,
 	)
 }
 
@@ -197,14 +206,21 @@ func errE10(connID, clusterID int64, err error) error {
 	return fmt.Errorf("cannot read connection %d of cluster %d: %w", connID, clusterID, err)
 }
 
+// wrongTypeError tells that the connection has another type. Update returns
+// it without a connection, because the connection belongs to another
+// resource type.
+type wrongTypeError struct{ text string }
+
+func (e *wrongTypeError) Error() string { return e.text }
+
 func errE11(k Kind, connID int64, connType string) error {
-	return fmt.Errorf(
+	return &wrongTypeError{text: fmt.Sprintf(
 		"connection %d has type %s; %s manages %s connections only",
 		connID,
 		connType,
 		k.ResourceType,
 		k.ConnType,
-	)
+	)}
 }
 
 func warnW01(connID int64, name string, clusterID int64) string {
@@ -224,5 +240,84 @@ func warnW03(connID, clusterID int64) string {
 			"Contact ScyllaDB Cloud support to add the listener.",
 		connID,
 		clusterID,
+	)
+}
+
+func errE20(connID int64) error {
+	return fmt.Errorf(
+		"connection %d no longer exists (deleted outside Terraform); run terraform apply again to create a new one",
+		connID,
+	)
+}
+
+func errE21(connID int64, start time.Time, r Result) error {
+	return fmt.Errorf(
+		"timed out after %s waiting for connection %d (%s). "+
+			"The service keeps working on it; state shows what the API reports now. "+
+			"Run terraform apply again: it waits for the connection and applies what is left",
+		time.Since(start).Round(time.Second),
+		connID,
+		seenText(r),
+	)
+}
+
+func errE22(connID int64) error {
+	return fmt.Errorf(
+		"connection %d is FAILED and never finished its creation (it has no service name), "+
+			"so it cannot be repaired in place. "+
+			"Replace it with \"terraform apply -replace\" on this resource",
+		connID,
+	)
+}
+
+func errE23(connID int64, code string) error {
+	return fmt.Errorf("the update of connection %d was refused: %s (API error %s)", connID, changeHint(code), code)
+}
+
+// errE24 names the API error when there is one. Code 085015 is the only
+// coded answer that may follow an accepted request.
+func errE24(connID int64, code string) error {
+	var api string
+	if code != "" {
+		api = fmt.Sprintf(" (API error %s: %s)", code, Hint(code))
+	}
+
+	return fmt.Errorf(
+		"the API did not confirm the update request for connection %d; it may have been accepted%s. "+
+			"State shows what the API reports now; run terraform apply again",
+		connID,
+		api,
+	)
+}
+
+func errE25(connID int64, req *model.ClusterRequest) error {
+	return fmt.Errorf(
+		"the change to connection %d was not applied: request %d ended %s. "+
+			"The connection is still ACTIVE with its earlier settings",
+		connID,
+		req.ID,
+		req.Status,
+	)
+}
+
+func errE26(connID int64, r Result, reqID int64) error {
+	return fmt.Errorf(
+		"the update of connection %d failed: %s (request %d). The connection is FAILED; the next apply repairs it. "+
+			"Until the repair succeeds, AWS may still use the allowed_principals of an earlier apply",
+		connID,
+		reason(r.Conn),
+		reqID,
+	)
+}
+
+func warnW04(removed []string) string {
+	return fmt.Sprintf(
+		"allowed_principals no longer lists %s. "+
+			"Endpoints they already connected stay connected: removing a principal only stops new endpoints, "+
+			"and AWS rejects endpoint connections per owner account only. "+
+			"To cut an existing endpoint, delete it in its AWS account, "+
+			"or replace this connection (\"terraform apply -replace\" on this resource), "+
+			"which gives it a new service_name.",
+		strings.Join(removed, ", "),
 	)
 }
