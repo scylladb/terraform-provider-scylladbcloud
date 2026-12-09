@@ -142,7 +142,7 @@ func makeError(text string, errCodes map[string]string, r *http.Response) *APIEr
 		err.Code = text
 		err.Message = errCodes[text]
 		if err.Message == "" {
-			err.Message = "Request has failed. For more details consult the error code"
+			err.Message = "The provider has no message for this error code. Contact ScyllaDB Cloud support and give the error code"
 		}
 	}
 	return err

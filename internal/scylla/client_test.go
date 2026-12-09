@@ -132,7 +132,7 @@ func TestAPIErrors(t *testing.T) {
 			reply: scyllatest.Response{Error: "999999"},
 			want: scylla.APIError{
 				Code: "999999", StatusCode: http.StatusOK,
-				Message: "Request has failed. For more details consult the error code",
+				Message: "The provider has no message for this error code. Contact ScyllaDB Cloud support and give the error code",
 			},
 		},
 		{

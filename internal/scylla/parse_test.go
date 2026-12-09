@@ -17,7 +17,7 @@ func TestParseCodes(t *testing.T) {
 }
 
 // TestParseCodesPeerRegion checks the codes the API returns for a bad peer
-// region. Without a message, the error only says to consult the error code.
+// region. Without a message, the error does not say what is wrong.
 func TestParseCodesPeerRegion(t *testing.T) {
 	m, err := parse(codes, codesDelim, codesFunc)
 	if err != nil {
