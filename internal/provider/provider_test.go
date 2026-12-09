@@ -676,7 +676,8 @@ func TestAccScyllaDBCloudCluster_basicAWSSingleAZ(t *testing.T) {
 }
 
 // TestAccScyllaDBCloudCluster_updateAWS updates each in-place field of a
-// Standard cluster in its own step: min_nodes, then backup_retention_days.
+// Standard cluster in its own step: min_nodes, then name (also after a rename
+// outside Terraform), then backup_retention_days.
 // The API does not return backup_retention_days. The provider sends it only
 // when it deletes the cluster, so the test checks it only in the state.
 func TestAccScyllaDBCloudCluster_updateAWS(t *testing.T) {
@@ -713,6 +714,53 @@ func TestAccScyllaDBCloudCluster_updateAWS(t *testing.T) {
 				),
 			},
 		}
+	}
+
+	// renameStep renames the cluster to name in place. preConfig runs
+	// before the plan.
+	renamed := resourceName + "-renamed"
+	renameStep := func(name string, preConfig func()) resource.TestStep {
+		vars := maps.Clone(scaledOut)
+		vars["name"] = config.StringVariable(name)
+		return resource.TestStep{
+			PreConfig:       preConfig,
+			ConfigDirectory: testAccClusterDir,
+			ConfigVariables: vars,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("scylladbcloud_cluster.test", plancheck.ResourceActionUpdate),
+					testAccExpectOnlyChanged("scylladbcloud_cluster.test", "name"),
+				},
+			},
+			ConfigStateChecks: []statecheck.StateCheck{
+				clusterIDCompare.AddStateValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("cluster_id"),
+				),
+				statecheck.ExpectKnownValue(
+					"scylladbcloud_cluster.test",
+					tfjsonpath.New("name"),
+					knownvalue.StringExact(name),
+				),
+			},
+			Check: resource.ComposeTestCheckFunc(
+				acctest.CheckClusterExists(t, "scylladbcloud_cluster.test", &cluster),
+				func(*terraform.State) error {
+					if cluster.ClusterName != name {
+						return fmt.Errorf("expected the name %q in the API, got %q", name, cluster.ClusterName)
+					}
+					return nil
+				},
+			),
+		}
+	}
+	// renameOutside renames the cluster back to resourceName outside
+	// Terraform, as the ScyllaDB Cloud UI does.
+	renameOutside := func() {
+		client := acctest.Client(t)
+		req, err := client.RenameCluster(t.Context(), cluster.ID, resourceName)
+		require.NoError(t, err)
+		require.NoError(t, client.AwaitClusterRequest(t.Context(), req.ID))
 	}
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -778,6 +826,11 @@ func TestAccScyllaDBCloudCluster_updateAWS(t *testing.T) {
 					},
 				),
 			},
+			renameStep(renamed, nil),
+			// The refresh reads the name from the API, so the plan renames
+			// the cluster again, and does not replace it.
+			renameStep(renamed, renameOutside),
+			renameStep(resourceName, nil),
 			retentionStep(2),
 			// Back to 0, so that the destroy does not keep backups.
 			retentionStep(0),
