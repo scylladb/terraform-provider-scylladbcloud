@@ -540,7 +540,6 @@ func TestUpdateScaling(t *testing.T) {
 
 // A rename must never replace the cluster: the replacement deletes the data.
 func TestUpdateNameRenames(t *testing.T) {
-	t.Skip("xfail CLOUD-5132: fails until the fix")
 	t.Parallel()
 	srv := scyllatest.New(t)
 	c := srv.MetaClient(t)
@@ -569,6 +568,72 @@ func TestUpdateNameRenames(t *testing.T) {
 	require.JSONEq(t, `{"name":"renamed"}`, string(renames[0].Body))
 	require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/delete"))
 	require.Equal(t, "renamed", state.Attributes["name"])
+}
+
+// Delete sends the name from the state. So when the API surely did not rename
+// the cluster, the state keeps the old name. When the API may have accepted
+// the rename, the rename can still complete, so the state gets the new name.
+func TestUpdateNameFails(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// serve answers the rename and the poll of its request 23.
+		serve    func(*scyllatest.Server)
+		wantErr  string
+		wantName string
+	}{
+		{
+			name: "the API refuses the rename",
+			serve: func(srv *scyllatest.Server) {
+				srv.Error(http.MethodPatch, clusterPath+"/name", "044005") // Cluster name is already used
+			},
+			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantName: "cluster-3",
+		},
+		{
+			name: "a general error can come after the API queued the rename",
+			serve: func(srv *scyllatest.Server) {
+				srv.Error(http.MethodPatch, clusterPath+"/name", "044002")
+			},
+			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantName: "renamed",
+		},
+		{
+			name: "the rename request fails",
+			serve: func(srv *scyllatest.Server) {
+				srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
+				srv.ServeRequest(23, 3, "FAILED")
+			},
+			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantName: "cluster-3",
+		},
+		{
+			name: "the wait for the rename request fails",
+			serve: func(srv *scyllatest.Server) {
+				srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
+				srv.Error(http.MethodGet, "/account/1/cluster/request/23", "041190") // General error getting cluster requests
+			},
+			wantErr:  "failed waiting for the rename request 23 of cluster 3",
+			wantName: "renamed",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			state := importCluster(t, srv, c, scyllatest.Cluster(3))
+			tt.serve(srv)
+
+			config := standardConfig()
+			config["name"] = "renamed"
+			state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Len(t, srv.CallsTo(http.MethodPatch, clusterPath+"/name"), 1)
+			require.Equal(t, tt.wantName, state.Attributes["name"])
+		})
+	}
 }
 
 func TestDeleteCluster(t *testing.T) {

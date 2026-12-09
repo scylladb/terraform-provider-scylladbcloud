@@ -56,7 +56,7 @@ output "scylladbcloud_cluster_encryption_key_provider" {
 
 ### Required
 
-- `name` (String) The name of the cluster.
+- `name` (String) The name of the cluster. A change renames the cluster in place. The cluster must be `ACTIVE` for a rename.
 - `region` (String) The cloud region to deploy the cluster in (e.g. us-east-1).
 
 ### Optional
