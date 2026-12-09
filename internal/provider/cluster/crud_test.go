@@ -377,6 +377,26 @@ func TestUpdateMinNodesResizes(t *testing.T) {
 	require.Equal(t, "6", state.Attributes["node_count"])
 }
 
+// A change of backup_retention_days alone goes only to the state, so the
+// update calls no API.
+func TestUpdateBackupRetentionOnly(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	// The API does not return backup_retention_days, so Read does not set it.
+	state.Attributes["backup_retention_days"] = "1"
+	callsBefore := len(srv.Calls())
+
+	config := standardConfig()
+	config["backup_retention_days"] = 14
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Len(t, srv.Calls(), callsBefore, "the update must not call the API")
+	require.Equal(t, "14", state.Attributes["backup_retention_days"])
+}
+
 // A cluster that already has min_nodes nodes, for example after a resize
 // outside Terraform, gets no resize.
 func TestUpdateMinNodesAlreadyResized(t *testing.T) {
