@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 
@@ -196,6 +197,19 @@ func (c *Client) ResizeCluster(ctx context.Context, clusterID int64, dcID int64,
 	}
 
 	if err := c.post(ctx, path, data, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// RenameCluster sends a request to rename the cluster. The cluster must be
+// ACTIVE. Each call that the API accepts queues a new rename request, so the
+// call uses RetryOnce, as post does.
+func (c *Client) RenameCluster(ctx context.Context, clusterID int64, name string) (*model.ClusterRequest, error) {
+	var result model.ClusterRequest
+
+	path := fmt.Sprintf("/account/%d/cluster/%d/name", c.AccountID, clusterID)
+	if err := c.retryCall(ctx, c.RetryOnce, http.MethodPatch, path, map[string]string{"name": name}, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

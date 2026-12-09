@@ -202,6 +202,11 @@
 041410	Unable to update the maintenance window
 041411	Unable to delete maintenance window
 041412	duration is too short
+044001	Invalid request format
+044002	General error renaming the cluster
+044003	Cluster must be active to rename the cluster
+044004	Cluster name must be in a valid format
+044005	Cluster name is already used
 0420001	General error getting datacenter list
 0420002	General error getting datacenter info
 0420003	Ill-formed datacenter ID
