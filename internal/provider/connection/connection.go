@@ -476,11 +476,13 @@ func waitForClusterConnection(ctx context.Context, c *scylla.Client, clusterID, 
 func findConnection(ctx context.Context, c *scylla.Client, clusterID, connectionID int64) (cluster *model.Cluster, connection *model.ClusterConnection, err error) {
 	if clusterID != 0 {
 		cluster, err = c.GetCluster(ctx, clusterID)
+		state := scylla.ClusterDeleteStateOf(cluster, err)
 		switch {
-		case scylla.IsNotFound(err) || scylla.IsClusterReadGone(cluster, err):
+		// A 404 of the cluster also removes the connection. ClusterDeleteStateOf
+		// does not count a 404, because the cluster reads keep a cluster on it.
+		case state == scylla.ClusterDeleted || scylla.IsNotFound(err):
 			return nil, nil, fmt.Errorf("%w: cluster %d", errClusterDeleted, clusterID)
-		case scylla.IsClusterDeletedErr(err):
-			// CLUSTER_DELETED also comes while the cluster is PENDING_DELETE.
+		case state == scylla.ClusterDeleting:
 			return nil, nil, fmt.Errorf("%w: cluster %d", errClusterDeleting, clusterID)
 		case err != nil:
 			return nil, nil, fmt.Errorf("error reading cluster %d: %s", clusterID, err)

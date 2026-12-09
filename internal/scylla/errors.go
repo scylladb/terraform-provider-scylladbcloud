@@ -31,17 +31,30 @@ func IsDeletedErr(err error) bool {
 	return false
 }
 
-// IsClusterReadGone reports whether the result of GetCluster shows that the
-// cluster is DELETED: error 040001, or status DELETED. CLUSTER_DELETED does
-// not show it, because the API also sends it while the cluster is
-// PENDING_DELETE. Other errors, such as a 5xx or an expired token, do not
-// show that the cluster is gone. cl can be nil, for the result of a call that
-// does not read the cluster.
-func IsClusterReadGone(cl *model.Cluster, err error) bool {
-	if err != nil {
-		return IsDeletedErr(err)
+// ClusterDeleteState tells how far the delete of a cluster is.
+type ClusterDeleteState int
+
+const (
+	// ClusterNotDeleted is also the state for an error that does not show a
+	// delete, such as a 5xx or an expired token.
+	ClusterNotDeleted ClusterDeleteState = iota
+	// ClusterDeleting is the state for CLUSTER_DELETED. The API sends it while
+	// the cluster is PENDING_DELETE.
+	ClusterDeleting
+	// ClusterDeleted is the state for error 040001 or status DELETED.
+	ClusterDeleted
+)
+
+// ClusterDeleteStateOf returns the delete state that the result of a call
+// for a cluster shows. cl is nil for a call that does not read the cluster.
+func ClusterDeleteStateOf(cl *model.Cluster, err error) ClusterDeleteState {
+	switch {
+	case IsDeletedErr(err), err == nil && cl != nil && strings.EqualFold(cl.Status, "DELETED"):
+		return ClusterDeleted
+	case IsClusterDeletedErr(err):
+		return ClusterDeleting
 	}
-	return cl != nil && strings.EqualFold(cl.Status, "DELETED")
+	return ClusterNotDeleted
 }
 
 // IsVPCPeeringNotFoundErr reports whether err is API error 041141: "VPC

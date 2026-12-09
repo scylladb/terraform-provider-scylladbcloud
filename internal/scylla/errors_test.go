@@ -43,12 +43,31 @@ func TestIsDeletedErrors(t *testing.T) {
 	require.False(t, IsClusterConnectionDeletedErr(&APIError{Code: "083001"}))
 	require.True(t, IsDeletedErr(wrap(&APIError{Code: "040001"})))
 	require.False(t, IsDeletedErr(&APIError{Code: "040002"}))
-	require.True(t, IsClusterReadGone(nil, wrap(&APIError{Code: "040001"})))
-	require.False(t, IsClusterReadGone(nil, wrap(&APIError{Message: "CLUSTER_DELETED"})))
-	require.True(t, IsClusterReadGone(&model.Cluster{Status: "DELETED"}, nil))
-	require.False(t, IsClusterReadGone(&model.Cluster{Status: "ACTIVE"}, nil))
-	require.False(t, IsClusterReadGone(nil, &APIError{Code: "040023"}))
-	require.False(t, IsClusterReadGone(nil, nil))
+}
+
+func TestClusterDeleteStateOf(t *testing.T) {
+	t.Parallel()
+	wrap := func(err *APIError) error { return fmt.Errorf("read: %w", err) }
+
+	for _, tt := range []struct {
+		name string
+		cl   *model.Cluster
+		err  error
+		want ClusterDeleteState
+	}{
+		{name: "040001", err: wrap(&APIError{Code: "040001"}), want: ClusterDeleted},
+		{name: "status DELETED", cl: &model.Cluster{Status: "DELETED"}, want: ClusterDeleted},
+		{name: "CLUSTER_DELETED", err: wrap(&APIError{Message: "CLUSTER_DELETED"}), want: ClusterDeleting},
+		{name: "ACTIVE", cl: &model.Cluster{Status: "ACTIVE"}, want: ClusterNotDeleted},
+		{name: "other error", err: &APIError{Code: "040023"}, want: ClusterNotDeleted},
+		{name: "status DELETED with other error", cl: &model.Cluster{Status: "DELETED"}, err: &APIError{Code: "040023"}, want: ClusterNotDeleted},
+		{name: "no cluster read", want: ClusterNotDeleted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, ClusterDeleteStateOf(tt.cl, tt.err))
+		})
+	}
 }
 
 func TestIsEncryptionAtRestUnavailableErr(t *testing.T) {

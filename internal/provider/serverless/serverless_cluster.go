@@ -158,11 +158,11 @@ func resourceServerlessClusterCreate(ctx context.Context, d *schema.ResourceData
 // in the state until it is DELETED, and a destroy waits for the delete. cl
 // is nil for a call that does not read the cluster.
 func stopIfDeleted(d *schema.ResourceData, cl *model.Cluster, err error) bool {
-	switch {
-	case scylla.IsClusterReadGone(cl, err):
+	switch scylla.ClusterDeleteStateOf(cl, err) {
+	case scylla.ClusterDeleted:
 		d.SetId("")
 		return true
-	case scylla.IsClusterDeletedErr(err):
+	case scylla.ClusterDeleting:
 		return true
 	}
 	return false
