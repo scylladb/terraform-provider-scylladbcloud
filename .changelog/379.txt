@@ -1,0 +1,7 @@
+```release-note:bug
+provider: Fix API errors that showed only an error code and no message
+```
+
+```release-note:enhancement
+provider: Show what to do when the provider has no message for an API error code
+```
