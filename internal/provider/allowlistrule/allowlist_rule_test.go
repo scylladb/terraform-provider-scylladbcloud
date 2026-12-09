@@ -79,6 +79,67 @@ func TestCreateRuleErrors(t *testing.T) {
 	}
 }
 
+// The API stores the network of a CIDR block with host bits: 10.0.1.5/24
+// becomes 10.0.1.0/24. The create must find the rule, and the plan after the
+// read must have no change.
+func TestCreateRuleWithHostBits(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodPost, rulesPath, []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "10.0.1.0/24"}})
+	srv.Reply(http.MethodGet, "/account/1/clusters", map[string][]model.ClusterSummary{"clusters": {{ID: 3}}})
+	srv.Reply(http.MethodGet, rulesPath, []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "10.0.1.0/24"}})
+	config := map[string]any{"cluster_id": 3, "cidr_block": "10.0.1.5/24"}
+	r := ResourceAllowlistRule()
+
+	state, diags := providertest.Apply(t, r, srv.Client(t), nil, config)
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Equal(t, "57", state.ID)
+	// The API finds a deleted rule again only by its network.
+	posts := srv.CallsTo(http.MethodPost, rulesPath)
+	require.Len(t, posts, 1)
+	require.JSONEq(t, `{"ipAddress":"10.0.1.0/24"}`, string(posts[0].Body))
+
+	state, diags = providertest.Read(t, r, srv.Client(t), state)
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Equal(t, "10.0.1.0/24", state.Attributes["cidr_block"])
+
+	diff, err := providertest.Plan(t, r, srv.Client(t), state, config)
+	require.NoError(t, err)
+	require.True(t, diff.Empty(), "the plan has a change: %#v", diff)
+}
+
+// cidr_block forces a new rule only when the network changes. The API stores
+// the network of a block, in canonical form.
+func TestPlanCIDRBlock(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, state, config string
+		wantReplace         bool
+	}{
+		{name: "same block", state: "10.0.1.0/24", config: "10.0.1.0/24"},
+		{name: "host bits in the same network", state: "10.0.1.0/24", config: "10.0.1.255/24"},
+		{name: "IPv6 in other case", state: "2001:db8::/64", config: "2001:DB8::/64"},
+		{name: "other network", state: "10.0.1.0/24", config: "10.0.2.0/24", wantReplace: true},
+		{name: "other prefix length", state: "10.0.1.0/24", config: "10.0.1.0/25", wantReplace: true},
+		{name: "other address", state: "192.0.2.20/32", config: "192.0.2.21/32", wantReplace: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			state := providertest.State("57", map[string]string{"cluster_id": "3", "cidr_block": tt.state, "rule_id": "57"})
+			config := map[string]any{"cluster_id": 3, "cidr_block": tt.config}
+
+			diff, err := providertest.Plan(t, ResourceAllowlistRule(), nil, state, config)
+
+			require.NoError(t, err)
+			if !tt.wantReplace {
+				require.True(t, diff.Empty(), "the plan has a change: %#v", diff)
+				return
+			}
+			require.True(t, diff.RequiresNew(), "the plan does not replace the rule")
+		})
+	}
+}
+
 // An imported rule starts from its ID alone, so Read must set every attribute.
 func TestReadSetsEveryAttribute(t *testing.T) {
 	t.Parallel()
