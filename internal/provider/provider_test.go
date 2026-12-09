@@ -216,6 +216,8 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	for _, k := range []string{"allowlist_cidr", "read_cql_auth", "peer", "tgw"} {
 		delete(clusterOnly, k)
 	}
+	badTGW := maps.Clone(clusterOnly)
+	badTGW["tgw"] = testAccTGWVar("not-a-tgw-id", "", "10.251.0.0/24")
 
 	resource.ParallelTest(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
@@ -333,6 +335,14 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						},
 					},
 					Check: resource.ComposeAggregateTestCheckFunc(deletedChecks...),
+				},
+				// The API refuses a transit gateway ID with a bad form
+				// before it makes anything. The API sends only the error
+				// code, and the user must see the message of the code.
+				{
+					ConfigDirectory: testAccClusterDir,
+					ConfigVariables: badTGW,
+					ExpectError:     regexp.MustCompile(`Error "080011": Property data.tgwID validation failed`),
 				},
 			},
 		),
