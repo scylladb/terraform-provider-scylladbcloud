@@ -31,6 +31,7 @@ func TestHint(t *testing.T) {
 		{"080032", "TLS-only private connections"},
 		{"080033", "client-to-node encryption"},
 		{"080034", "CQL clusters only"},
+		{"083003", "the service could not delete the connection"},
 		{"085015", "the service could not update the connection"},
 		{"085027", "changed or deleted by another operation"},
 		{"085031", "an unfinished Proxy Protocol v2 change"},

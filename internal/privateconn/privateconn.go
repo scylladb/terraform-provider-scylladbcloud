@@ -1,4 +1,12 @@
-// Package privateconn holds the code that private connection resources share.
+// Package privateconn holds the lifecycle that the private connection
+// resources share: create, read, update and delete of a connection through
+// the API, the wait for the cluster request that does the work, and the
+// error texts of each outcome.
+//
+// A connection is created and changed by a cluster request, and the API
+// answers a write before the request ends. The functions here wait for the
+// request and for the connection status, and never write while the
+// connection is PENDING or DELETING.
 package privateconn
 
 import (

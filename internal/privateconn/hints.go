@@ -24,6 +24,7 @@ var hints = map[string]string{
 	"080032": "contact ScyllaDB Cloud support to use TLS-only private connections",
 	"080033": "tls = true needs client-to-node encryption on the cluster",
 	"080034": "tls = true works on CQL clusters only",
+	"083003": "the service could not delete the connection",
 	"085015": "the service could not update the connection; apply again, " +
 		"and contact ScyllaDB Cloud support if it repeats",
 	"085027": "the connection is being changed or deleted by another operation; " +
@@ -33,8 +34,8 @@ var hints = map[string]string{
 	"085036": "another change of this connection is still in progress; apply again when it ends",
 }
 
-// changeHint is Hint for an update. Code 000000 gets a neutral text there,
-// because its create hint blames the cluster network settings.
+// changeHint is Hint for an update or a delete. Code 000000 gets a neutral
+// text there, because its create hint blames the cluster network settings.
 func changeHint(code string) string {
 	if code == "000000" {
 		return "unknown error; " + hintFallback
