@@ -2,9 +2,9 @@ package allowlistrule
 
 import (
 	"context"
+	"net"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
@@ -49,11 +49,14 @@ func ResourceAllowlistRule() *schema.Resource {
 				Type:        schema.TypeInt,
 			},
 			"cidr_block": {
-				Description:      "Allowlisted CIDR block, for example `192.0.2.0/24`. For one IP address, use the prefix length `/32`.",
+				Description:      "Allowlisted CIDR block, for example `192.0.2.0/24`. For one IP address, use the prefix length `/32`. ScyllaDB Cloud keeps only the network of the block: `192.0.2.5/24` becomes `192.0.2.0/24`. Changing the network replaces the rule.",
 				Required:         true,
 				ForceNew:         true,
 				Type:             schema.TypeString,
 				ValidateDiagFunc: validation.ToDiagFunc(validation.IsCIDR),
+				DiffSuppressFunc: func(_, oldValue, newValue string, _ *schema.ResourceData) bool {
+					return sameNetwork(oldValue, newValue)
+				},
 			},
 			"rule_id": {
 				Description: "Rule ID",
@@ -68,9 +71,15 @@ func resourceAllowlistRuleCreate(ctx context.Context, d *schema.ResourceData, me
 	var (
 		c         = meta.(*scylla.Client)
 		clusterID = d.Get("cluster_id").(int)
-		cidrBlock = d.Get("cidr_block").(string)
 		rule      *model.AllowedIP
 	)
+
+	// The API finds an existing rule by the block that it gets, but stores
+	// the network. Only the network lets it find a deleted rule again.
+	cidrBlock, err := network(d.Get("cidr_block").(string))
+	if err != nil {
+		return diag.Errorf("error parsing cidr_block: %s", err)
+	}
 
 	rules, err := c.CreateAllowlistRule(ctx, int64(clusterID), cidrBlock)
 	if err != nil {
@@ -80,7 +89,7 @@ func resourceAllowlistRuleCreate(ctx context.Context, d *schema.ResourceData, me
 	for i := range rules {
 		r := &rules[i]
 
-		if strings.EqualFold(r.Address, cidrBlock) {
+		if sameNetwork(r.Address, cidrBlock) {
 			rule = r
 			break
 		}
@@ -92,6 +101,23 @@ func resourceAllowlistRuleCreate(ctx context.Context, d *schema.ResourceData, me
 
 	d.SetId(strconv.Itoa(int(rule.ID)))
 	return diag.FromErr(schemautils.Set(d, "rule_id", rule.ID))
+}
+
+// network returns the network of the CIDR block s in canonical form, as the
+// API stores it: 10.0.1.5/24 becomes 10.0.1.0/24.
+func network(s string) (string, error) {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		return "", err
+	}
+	return n.String(), nil
+}
+
+// sameNetwork reports whether the CIDR blocks a and b have the same network.
+func sameNetwork(a, b string) bool {
+	na, errA := network(a)
+	nb, errB := network(b)
+	return errA == nil && errB == nil && na == nb
 }
 
 func resourceAllowlistRuleRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
