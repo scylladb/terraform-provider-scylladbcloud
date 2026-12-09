@@ -636,6 +636,60 @@ func TestUpdateNameFails(t *testing.T) {
 	}
 }
 
+// One apply sends each changed field, in the order of clusterUpdateSteps.
+func TestUpdateNameAndMinNodes(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
+	srv.ServeRequest(23, 3, "COMPLETED")
+	srv.Reply(http.MethodPost, clusterPath+"/resize", model.ClusterRequest{ID: 21, Status: "QUEUED"})
+	changed := scyllatest.Cluster(3)
+	changed.ClusterName = "renamed"
+	changed.Nodes = scyllatest.Nodes(3, 6)
+	srv.Handle(http.MethodGet, "/account/1/cluster/request/21", func(*http.Request, []byte) scyllatest.Response {
+		srv.ServeCluster(changed)
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 21, ClusterID: 3, Status: "COMPLETED"}}
+	})
+
+	config := standardConfig()
+	config["name"] = "renamed"
+	config["min_nodes"] = 6
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	var writes []string
+	for _, call := range srv.Calls() {
+		if call.Method != http.MethodGet {
+			writes = append(writes, call.Method+" "+call.Path)
+		}
+	}
+	require.Equal(t, []string{"PATCH " + clusterPath + "/name", "POST " + clusterPath + "/resize"}, writes)
+	require.Equal(t, "renamed", state.Attributes["name"])
+	require.Equal(t, "6", state.Attributes["min_nodes"])
+}
+
+// When the rename fails, the update does not resize, and the state keeps the
+// old min_nodes, so that the next plan sends the resize.
+func TestUpdateNameFailsBeforeMinNodes(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	srv.Error(http.MethodPatch, clusterPath+"/name", "044005") // Cluster name is already used
+
+	config := standardConfig()
+	config["name"] = "renamed"
+	config["min_nodes"] = 6
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.True(t, diags.HasError())
+	require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"))
+	require.Equal(t, "cluster-3", state.Attributes["name"])
+	require.Equal(t, "3", state.Attributes["min_nodes"])
+}
+
 func TestDeleteCluster(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
