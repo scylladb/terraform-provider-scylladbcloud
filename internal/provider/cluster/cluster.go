@@ -1464,15 +1464,63 @@ func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta int
 	warns := replicationFactorUnknownWarning(d)
 
 	scyllaClient := meta.(*scylla.Client)
-	if d.HasChange("scaling") {
-		return append(warns, resourceClusterUpdateScaling(ctx, d, scyllaClient)...)
+	applied := false
+	for i, step := range clusterUpdateSteps {
+		if !d.HasChanges(step.fields...) {
+			continue
+		}
+		applied = true
+		diags := step.apply(ctx, d, scyllaClient)
+		warns = append(warns, diags...)
+		if d.Id() == "" {
+			return warns // cluster was deleted
+		}
+		if diags.HasError() {
+			return append(warns, keepOldValues(d, clusterUpdateSteps[i+1:])...)
+		}
 	}
 
-	if d.HasChange("min_nodes") {
-		return append(warns, resourceClusterUpdateMinNodes(ctx, d, meta, scyllaClient)...)
+	// When no step ran, the update did not call the API, so it does not read
+	// the cluster. For example, backup_retention_days changes only in the
+	// state, and the delete reads it from there.
+	if !applied {
+		return warns
 	}
+	return append(warns, resourceClusterRead(ctx, d, meta)...)
+}
 
-	return warns
+// clusterUpdateStep sends a change of fields to the API. The SDK stores the
+// planned values of a failed update. The next read sets most fields from the
+// API, but it keeps some from the state, such as min_nodes. If apply fails
+// before the cloud changes, apply must set such a field back to its old value.
+// The update does this only for the fields of the steps that did not run.
+type clusterUpdateStep struct {
+	fields []string
+	apply  func(ctx context.Context, d *schema.ResourceData, c *scylla.Client) diag.Diagnostics
+}
+
+// clusterUpdateSteps are the steps of an update, in the order in which the
+// update applies them. A step that sends a cluster request waits for its end,
+// because the API refuses a cluster request while another one is in progress.
+var clusterUpdateSteps = []clusterUpdateStep{
+	{fields: []string{"min_nodes"}, apply: updateMinNodes},
+	{fields: []string{"scaling"}, apply: updateScaling},
+}
+
+// keepOldValues keeps the old value of each changed field of steps that did
+// not run. The SDK stores the planned values of a failed update. Without
+// this, the next plan would not send a change of a field that the read keeps
+// from the state, such as min_nodes.
+func keepOldValues(d *schema.ResourceData, steps []clusterUpdateStep) diag.Diagnostics {
+	var diags diag.Diagnostics
+	for _, step := range steps {
+		for _, field := range step.fields {
+			if old, _ := d.GetChange(field); d.HasChange(field) {
+				diags = append(diags, diag.FromErr(schemautils.Set(d, field, old))...)
+			}
+		}
+	}
+	return diags
 }
 
 // replicationFactorUnknownWarning warns that the plan did not compare the
@@ -1496,13 +1544,13 @@ func replicationFactorUnknownWarning(d *schema.ResourceData) diag.Diagnostics {
 	}}
 }
 
-func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, meta interface{}, scyllaClient *scylla.Client) diag.Diagnostics {
+func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *scylla.Client) diag.Diagnostics {
 	// There are three scenarios:
 	// - scale-out: newMinNodes > oldMinNodes
 	// - scale-in: newMinNodes < oldMinNodes
 	// - no-op: newMinNodes == oldMinNodes
 	//
-	// The no-op case is already handled above by checking `d.HasChange()`.
+	// The update runs this step only when min_nodes changed.
 	//
 	// Scale-out is easy: we just request more nodes.
 	//
@@ -1526,9 +1574,9 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 	// same for a resize request that ended and did not complete. The SDK
 	// stores the planned values of a failed update, and the read keeps a
 	// min_nodes below the node count, so a failed scale-in would never be
-	// planned again. The other planned values are stored as usual: for
-	// example, backup_retention_days changes only in the state, and the
-	// delete reads it from there.
+	// planned again. The planned values of fields outside the update steps
+	// are stored as usual: for example, backup_retention_days changes only in
+	// the state, and the delete reads it from there.
 	keepMinNodes := func(diags diag.Diagnostics) diag.Diagnostics {
 		return append(diags, diag.FromErr(schemautils.Set(d, "min_nodes", oldMinNodes))...)
 	}
@@ -1588,7 +1636,7 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 			"cur_nodes_count": curNodesCount,
 			"new_min_nodes":   newMinNodes,
 		})
-		return resourceClusterRead(ctx, d, meta)
+		return nil
 	}
 
 	// The API opens a support ticket for each resize that it sends to
@@ -1633,7 +1681,7 @@ func resourceClusterUpdateMinNodes(ctx context.Context, d *schema.ResourceData, 
 	}
 
 	if r.Completed() {
-		return resourceClusterRead(ctx, d, meta)
+		return nil
 	}
 	return keepMinNodes(resizeEndedDiag(cluster.ID, r, oldMinNodes, newMinNodes))
 }
@@ -1688,7 +1736,7 @@ func supportResizeDiag(clusterID int64, r model.ClusterRequest, oldMinNodes int)
 	}}
 }
 
-func resourceClusterUpdateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *scylla.Client) diag.Diagnostics {
+func updateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *scylla.Client) diag.Diagnostics {
 	clusterID, diags := parseClusterID(d)
 	if diags != nil {
 		return diags
@@ -1731,7 +1779,7 @@ func resourceClusterUpdateScaling(ctx context.Context, d *schema.ResourceData, s
 	}
 
 	if isScalingEqual(desiredScaling, remoteScaling) {
-		return resourceClusterRead(ctx, d, scyllaClient)
+		return nil
 	}
 
 	request, err := scyllaClient.UpdateDcScalingPolicy(ctx, cluster.ID, cluster.Datacenter.ID, desiredScaling)
@@ -1751,7 +1799,7 @@ func resourceClusterUpdateScaling(ctx context.Context, d *schema.ResourceData, s
 		return diag.Errorf("failed waiting for scaling update request %d for cluster %d: %s", request.ID, cluster.ID, err)
 	}
 
-	return resourceClusterRead(ctx, d, scyllaClient)
+	return nil
 }
 
 func resourceClusterDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
