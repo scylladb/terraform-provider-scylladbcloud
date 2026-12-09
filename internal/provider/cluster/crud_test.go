@@ -538,6 +538,39 @@ func TestUpdateScaling(t *testing.T) {
 	require.Equal(t, "0.7", state.Attributes["scaling.0.storage_policy.0.target_utilization"])
 }
 
+// A rename must never replace the cluster: the replacement deletes the data.
+func TestUpdateNameRenames(t *testing.T) {
+	t.Skip("xfail CLOUD-5132: fails until the fix")
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	renamed := scyllatest.Cluster(3)
+	renamed.ClusterName = "renamed"
+	srv.Handle(http.MethodPatch, clusterPath+"/name", func(*http.Request, []byte) scyllatest.Response {
+		srv.ServeCluster(renamed)
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 23, Status: "QUEUED"}}
+	})
+	srv.ServeRequest(23, 3, "COMPLETED")
+
+	config := standardConfig()
+	config["name"] = "renamed"
+	diff, err := providertest.Plan(t, ResourceCluster(), c, state, config)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew(), "a rename must not replace the cluster")
+	require.Equal(t, "cluster-3", diff.Attributes["name"].Old)
+	require.Equal(t, "renamed", diff.Attributes["name"].New)
+
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	renames := srv.CallsTo(http.MethodPatch, clusterPath+"/name")
+	require.Len(t, renames, 1)
+	require.JSONEq(t, `{"name":"renamed"}`, string(renames[0].Body))
+	require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/delete"))
+	require.Equal(t, "renamed", state.Attributes["name"])
+}
+
 func TestDeleteCluster(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
