@@ -17,6 +17,7 @@ const dcsPath = "/account/1/cluster/3/dcs"
 
 var plKind = privateconn.Kind{
 	ResourceType: "scylladbcloud_aws_private_link",
+	ConnType:     "AWS_PRIVATE_LINK",
 	Cloud:        "AWS",
 }
 

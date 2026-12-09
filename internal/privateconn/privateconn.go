@@ -12,6 +12,9 @@ type Kind struct {
 	// ResourceType is the Terraform resource type that the error texts name,
 	// such as "scylladbcloud_aws_private_link".
 	ResourceType string
+	// ConnType is the API type of the connections that the resource manages,
+	// such as "AWS_PRIVATE_LINK".
+	ConnType string
 	// Cloud is the cloud that the datacenter of a connection must run on,
 	// such as "AWS", compared with Datacenter.CloudProvider.Name ignoring case.
 	Cloud string
@@ -67,4 +70,7 @@ var (
 	// FinalPass bounds a read that must run even when the caller's context
 	// may have ended, such as the last pass of a wait.
 	FinalPass = 30 * time.Second
+	// AdoptWait is how long Create looks for a connection after an unclear
+	// create answer, because the connection can appear after such an answer.
+	AdoptWait = 2 * time.Minute
 )
