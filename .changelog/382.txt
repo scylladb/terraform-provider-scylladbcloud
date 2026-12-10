@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_vpc_peering: Fix the state upgrade of a 1.4 peering, which kept only the first of `peer_cidr_blocks`
+```
