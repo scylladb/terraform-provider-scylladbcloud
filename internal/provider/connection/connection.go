@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -139,9 +140,11 @@ func ResourceClusterConnection() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"data": {
-				Description: "Connection Data",
-				Required:    true,
-				Type:        schema.TypeMap,
+				Description: "Connection Data. When an `AWS_VPC_PEERING` connection does not set `customervpcregion`, " +
+					"the API uses the region of the cluster. To move a peering back to the region of the cluster, " +
+					"set `customervpcregion` to that region.",
+				Required: true,
+				Type:     schema.TypeMap,
 				ValidateDiagFunc: func(i interface{}, s cty.Path) diag.Diagnostics {
 					nonLowerCasedKeys := make([]string, 0)
 					for k := range i.(map[string]interface{}) {
@@ -154,6 +157,7 @@ func ResourceClusterConnection() *schema.Resource {
 					}
 					return nil
 				},
+				DiffSuppressFunc: suppressAPIData,
 				Elem: &schema.Schema{
 					Required: true,
 					Type:     schema.TypeString,
@@ -161,6 +165,61 @@ func ResourceClusterConnection() *schema.Resource {
 			},
 		},
 	}
+}
+
+// apiDataKeys are the data keys that the API keeps for each type. The API
+// refuses other keys in a create, but ignores them in a PUT. Keep the list
+// the same as the user keys of these types in allowedFieldsByConnectionType
+// of the API (siren, restapi/cluster_connection_data.go).
+var apiDataKeys = map[string][]string{
+	"AWS_TGW_ATTACHMENT": {"ramarn", "tgwid"},
+	"AWS_VPC_PEERING":    {"customeraccountid", "customervpcid", "customervpcregion"},
+	"GCP_VPC_PEERING":    {"customernetworkid"},
+}
+
+type changeGetter interface {
+	Get(string) any
+	GetChange(string) (any, any)
+}
+
+// dataChanged reports whether the configured data differs from the data that
+// the API keeps. Data that the API does not keep must not count as a change,
+// because the change would come back on every plan:
+//   - a key that is not in apiDataKeys, or a key with an empty value: the API
+//     does not keep them.
+//   - customervpcregion of an AWS VPC peering that the configuration does not
+//     set: the API sets the region of the cluster.
+func dataChanged(d changeGetter) bool {
+	o, n := d.GetChange("data")
+	connType := d.Get("type").(string)
+	oldData, newData := apiData(connType, o), apiData(connType, n)
+	if _, ok := newData["customervpcregion"]; !ok {
+		delete(oldData, "customervpcregion")
+	}
+	return !maps.Equal(oldData, newData)
+}
+
+// apiData returns the keys of data that the API keeps for connType.
+func apiData(connType string, data any) map[string]any {
+	out := map[string]any{}
+	for k, v := range data.(map[string]any) {
+		if v != "" && slices.Contains(apiDataKeys[connType], k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// suppressAPIData is the DiffSuppressFunc of data. It suppresses the diff of
+// all keys when no data that the API keeps changes (see dataChanged).
+func suppressAPIData(_, _, _ string, d *schema.ResourceData) bool {
+	// A create sends all data, and the API refuses a key that it does not
+	// keep. Data that is unknown at plan reads as empty.
+	config := d.GetRawConfig()
+	if d.Id() == "" || config.IsNull() || !config.GetAttr("data").IsWhollyKnown() {
+		return false
+	}
+	return !dataChanged(d)
 }
 
 func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {

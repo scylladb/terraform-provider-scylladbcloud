@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -487,6 +488,100 @@ func TestUpdateConnectionAPIError(t *testing.T) {
 	require.True(t, diags.HasError())
 	require.Contains(t, diags[0].Summary, "error updating cluster connection")
 	require.Len(t, srv.CallsTo(http.MethodPatch, connectionPath), 1)
+}
+
+// Data that the API does not keep must plan no change. Else the change comes
+// back on every plan.
+func TestPlanPeeringData(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		apiRegion  string // the default is the region of the cluster, us-east-1
+		data       map[string]any
+		wantChange bool
+	}{
+		// The API sets the region of the cluster.
+		{name: "no region", data: map[string]any{"customervpcid": "vpc-1", "customeraccountid": "123456789012"}},
+		// The plan does not know the region of the cluster, so it cannot see
+		// that a removed region moves the peering. The description of data
+		// tells the user to set the region.
+		{name: "removed region", apiRegion: "us-west-2", data: map[string]any{"customervpcid": "vpc-1", "customeraccountid": "123456789012"}},
+		// The API does not keep an empty value or a key of another type.
+		{name: "key of TGW", data: map[string]any{
+			"customervpcid": "vpc-1", "customeraccountid": "123456789012", "customervpcregion": "us-east-1", "tgwid": "tgw-1",
+		}},
+		{name: "empty region", data: map[string]any{
+			"customervpcid": "vpc-1", "customeraccountid": "123456789012", "customervpcregion": "",
+		}},
+		{name: "other VPC", data: map[string]any{"customervpcid": "vpc-2", "customeraccountid": "123456789012"}, wantChange: true},
+		{name: "other region", data: map[string]any{
+			"customervpcid": "vpc-1", "customeraccountid": "123456789012", "customervpcregion": "us-west-2",
+		}, wantChange: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			srv.ServeCluster(scyllatest.Cluster(3))
+			conn := testConnection("ACTIVE")
+			conn.Type = "AWS_VPC_PEERING"
+			conn.Data = map[string]string{"CustomerVPCID": "vpc-1", "CustomerAccountID": "123456789012", "CustomerVPCRegion": "us-east-1"}
+			if tt.apiRegion != "" {
+				conn.Data["CustomerVPCRegion"] = tt.apiRegion
+			}
+			srv.Reply(http.MethodGet, connectionPath, conn)
+			state, diags := providertest.Read(t, ResourceClusterConnection(), c, providertest.State("9", map[string]string{"cluster_id": "3"}))
+			require.False(t, diags.HasError(), "%v", diags)
+
+			config := connectionConfig()
+			config["type"] = "AWS_VPC_PEERING"
+			config["data"] = tt.data
+			diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.wantChange, diff != nil && !diff.Empty(), "%v", diff)
+		})
+	}
+}
+
+// The plan keeps all data of a new connection: the API refuses a key that it
+// does not keep, and a value can be known only after apply.
+func TestPlanNewConnectionData(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		data     cty.Value
+		wantAttr string
+	}{
+		{
+			name:     "key the API refuses",
+			data:     cty.MapVal(map[string]cty.Value{"tgw_id": cty.StringVal("tgw-1")}),
+			wantAttr: "data.tgw_id",
+		},
+		{
+			name: "value known after apply",
+			data: cty.MapVal(map[string]cty.Value{
+				"tgwid":  cty.UnknownVal(cty.String),
+				"ramarn": cty.StringVal("arn:aws:ram::1:resource-share/1"),
+			}),
+			wantAttr: "data.%",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			srv.ServeDatacenters(3)
+			raw := providertest.RawConfig(t, ResourceClusterConnection(), connectionConfig()).AsValueMap()
+			raw["data"] = tt.data
+
+			diff, err := providertest.PlanRaw(t, ResourceClusterConnection(), c, nil, cty.ObjectVal(raw))
+
+			require.NoError(t, err)
+			require.NotNil(t, diff)
+			require.Contains(t, diff.Attributes, tt.wantAttr)
+		})
+	}
 }
 
 func TestDeleteConnection(t *testing.T) {
