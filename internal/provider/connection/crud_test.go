@@ -490,6 +490,56 @@ func TestUpdateConnectionAPIError(t *testing.T) {
 	require.Len(t, srv.CallsTo(http.MethodPatch, connectionPath), 1)
 }
 
+// serveRecreate answers a PUT of the connection with cluster request 80,
+// which ends with status. After a COMPLETED request, the connection has the
+// sent data and a new external ID.
+func serveRecreate(t *testing.T, srv *scyllatest.Server, status string) {
+	srv.Handle(http.MethodPut, connectionPath, func(_ *http.Request, body []byte) scyllatest.Response {
+		var req struct {
+			Status string            `json:"status"`
+			Data   map[string]string `json:"data"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Errorf("decode the PUT body: %v", err)
+			return scyllatest.Response{Status: http.StatusBadRequest}
+		}
+		if status == "COMPLETED" {
+			conn := testConnection(req.Status)
+			conn.Data = req.Data
+			conn.ExternalID = "tgw-attach-2"
+			srv.Reply(http.MethodGet, connectionPath, conn)
+		}
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 80, ClusterID: 3, Status: "QUEUED"}}
+	})
+	srv.ServeRequest(80, 3, status)
+}
+
+// Only a PUT changes the data of a connection. It sends the whole
+// connection, so one PUT also applies the other changes.
+func TestUpdateConnectionData(t *testing.T) {
+	t.Skip("xfail CLOUD-5782: fails until the fix")
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := readConnection(t, srv, c)
+	serveRecreate(t, srv, "COMPLETED")
+
+	config := connectionConfig()
+	config["data"] = map[string]any{"tgwid": "tgw-2", "ramarn": "arn:aws:ram::1:resource-share/1"}
+	config["status"] = "INACTIVE"
+	state, diags := providertest.Apply(t, ResourceClusterConnection(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	puts := srv.CallsTo(http.MethodPut, connectionPath)
+	require.Len(t, puts, 1)
+	require.JSONEq(t, `{"name":"tgw","cidrList":["10.0.0.0/16"],"status":"INACTIVE",`+
+		`"data":{"tgwid":"tgw-2","ramarn":"arn:aws:ram::1:resource-share/1"}}`, string(puts[0].Body))
+	require.Empty(t, srv.CallsTo(http.MethodPatch, connectionPath))
+	require.NotEmpty(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/request/80"))
+	require.Equal(t, "tgw-2", state.Attributes["data.tgwid"])
+	require.Equal(t, "tgw-attach-2", state.Attributes["external_id"])
+}
+
 // Data that the API does not keep must plan no change. Else the change comes
 // back on every plan.
 func TestPlanPeeringData(t *testing.T) {
