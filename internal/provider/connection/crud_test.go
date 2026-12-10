@@ -517,7 +517,6 @@ func serveRecreate(t *testing.T, srv *scyllatest.Server, status string) {
 // Only a PUT changes the data of a connection. It sends the whole
 // connection, so one PUT also applies the other changes.
 func TestUpdateConnectionData(t *testing.T) {
-	t.Skip("xfail CLOUD-5782: fails until the fix")
 	t.Parallel()
 	srv := scyllatest.New(t)
 	c := srv.MetaClient(t)
@@ -527,6 +526,11 @@ func TestUpdateConnectionData(t *testing.T) {
 	config := connectionConfig()
 	config["data"] = map[string]any{"tgwid": "tgw-2", "ramarn": "arn:aws:ram::1:resource-share/1"}
 	config["status"] = "INACTIVE"
+	diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew())
+	require.True(t, diff.Attributes["external_id"].NewComputed, "the plan must not keep the old external ID")
+
 	state, diags := providertest.Apply(t, ResourceClusterConnection(), c, state, config)
 
 	require.False(t, diags.HasError(), "%v", diags)
@@ -538,6 +542,53 @@ func TestUpdateConnectionData(t *testing.T) {
 	require.NotEmpty(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/request/80"))
 	require.Equal(t, "tgw-2", state.Attributes["data.tgwid"])
 	require.Equal(t, "tgw-attach-2", state.Attributes["external_id"])
+}
+
+// After a failed PUT, the connection is FAILED and has the new data, so the
+// plan has only a change of status. The API refuses a PATCH of a FAILED
+// connection, so the update sends the PUT again.
+func TestUpdateFailedConnection(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	srv.ServeCluster(scyllatest.Cluster(3))
+	srv.Reply(http.MethodGet, connectionPath, testConnection("FAILED"))
+	state, diags := providertest.Read(t, ResourceClusterConnection(), c, providertest.State("9", map[string]string{"cluster_id": "3"}))
+	require.False(t, diags.HasError(), "%v", diags)
+	serveRecreate(t, srv, "COMPLETED")
+
+	diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, connectionConfig())
+	require.NoError(t, err)
+	require.True(t, diff.Attributes["external_id"].NewComputed, "the plan must not keep the old external ID")
+
+	state, diags = providertest.Apply(t, ResourceClusterConnection(), c, state, connectionConfig())
+
+	require.False(t, diags.HasError(), "%v", diags)
+	puts := srv.CallsTo(http.MethodPut, connectionPath)
+	require.Len(t, puts, 1)
+	require.JSONEq(t, `{"name":"tgw","cidrList":["10.0.0.0/16"],"status":"ACTIVE",`+
+		`"data":{"tgwid":"tgw-1","ramarn":"arn:aws:ram::1:resource-share/1"}}`, string(puts[0].Body))
+	require.Empty(t, srv.CallsTo(http.MethodPatch, connectionPath))
+	require.Equal(t, "ACTIVE", state.Attributes["status"])
+	require.Equal(t, "tgw-attach-2", state.Attributes["external_id"])
+}
+
+// The PUT returns before the API makes the cloud resources. The update fails
+// when the cluster request fails.
+func TestUpdateConnectionDataRequestFails(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := readConnection(t, srv, c)
+	serveRecreate(t, srv, "FAILED")
+
+	config := connectionConfig()
+	config["data"] = map[string]any{"tgwid": "tgw-2", "ramarn": "arn:aws:ram::1:resource-share/1"}
+	_, diags := providertest.Apply(t, ResourceClusterConnection(), c, state, config)
+
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Summary, "error recreating the cloud resources of cluster connection 9")
+	require.Len(t, srv.CallsTo(http.MethodPut, connectionPath), 1)
 }
 
 // Data that the API does not keep must plan no change. Else the change comes
