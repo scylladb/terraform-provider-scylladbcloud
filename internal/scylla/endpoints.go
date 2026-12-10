@@ -131,7 +131,7 @@ func (c *Client) Connect(ctx context.Context, clusterID int64) (*model.ClusterCo
 		return nil, err
 	}
 
-	fix_sf3112(&result) // TODO(rjeczalik): remove when scylladb/siren-frontend#3112 gets fixed
+	dropEmptyAddresses(&result)
 
 	return &result, nil
 }
@@ -480,7 +480,10 @@ func (c *Client) DeleteClusterConnection(ctx context.Context, clusterID, connect
 	return c.delete(ctx, path, nil)
 }
 
-func fix_sf3112(c *model.ClusterConnectionInformation) {
+// dropEmptyAddresses removes empty strings from the address lists. For a
+// cluster without DNS, the API puts the public IP of each node in the list,
+// also when the node has none, for example in a private cluster.
+func dropEmptyAddresses(c *model.ClusterConnectionInformation) {
 	for i := range c.Datacenters {
 		dc := &c.Datacenters[i]
 
