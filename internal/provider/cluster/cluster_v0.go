@@ -9,6 +9,9 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 )
 
+// resourceClusterV0 returns the schema of version 0, which providers 1.5 and
+// earlier write. The old schemas are only for their state type: the
+// attribute names and types must stay as the old providers had them.
 func resourceClusterV0() *schema.Resource {
 	return &schema.Resource{
 		Schema: map[string]*schema.Schema{
