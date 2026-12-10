@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 )
@@ -37,7 +38,7 @@ func readCQLAuth(t *testing.T, broadcastType string, config map[string]any) (*sc
 
 	var errs []string
 	for _, x := range dataSourceCQLAuthRead(t.Context(), d, srv.Client(t)) {
-		errs = append(errs, x.Summary)
+		errs = append(errs, x.Summary+"\n"+x.Detail)
 	}
 	connects := srv.CallsTo(http.MethodGet, connectPath)
 	require.Len(t, connects, 1)
@@ -93,8 +94,17 @@ func TestReadCQLAuthErrors(t *testing.T) {
 		config  map[string]any
 		wantErr string
 	}{
-		{name: "unknown datacenter", config: map[string]any{"datacenter": "GCP_US_CENTRAL_1"}, wantErr: "error looking up datacenter: not found"},
-		{name: "no DNS names", config: map[string]any{"datacenter": "AWS_US_WEST_2"}, wantErr: `error reading "AWS_US_WEST_2" datacenter dns: not found`},
+		{
+			name:    "unknown datacenter",
+			config:  map[string]any{"datacenter": "GCP_US_CENTRAL_1"},
+			wantErr: "Cannot read the connection details of cluster 3\nthe cluster has no datacenter \"GCP_US_CENTRAL_1\"\n\n" + diagerr.Configure,
+		},
+		{
+			name:   "no DNS names",
+			config: map[string]any{"datacenter": "AWS_US_WEST_2"},
+			wantErr: "Cannot read the connection details of cluster 3\nthe API sent no DNS names for datacenter \"AWS_US_WEST_2\": set \"dns\" to false to get the IP addresses\n\n" +
+				diagerr.Configure,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -113,12 +123,12 @@ func TestReadCQLAuthAPIErrors(t *testing.T) {
 		wantErr string
 	}{
 		{name: "cluster", serve: func(srv *scyllatest.Server) {
-			srv.Error(http.MethodGet, "/account/1/cluster/3", "UNKNOWN_ERROR")
-		}, wantErr: "error reading cluster"},
+			srv.Error(http.MethodGet, "/account/1/cluster/3", "040003")
+		}, wantErr: "API error 040003"},
 		{name: "connection details", serve: func(srv *scyllatest.Server) {
 			srv.ServeCluster(scyllatest.Cluster(3))
-			srv.Error(http.MethodGet, connectPath, "UNKNOWN_ERROR")
-		}, wantErr: "error reading connection details"},
+			srv.Error(http.MethodGet, connectPath, "000000")
+		}, wantErr: "API error 000000"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -129,7 +139,8 @@ func TestReadCQLAuthAPIErrors(t *testing.T) {
 			diags := dataSourceCQLAuthRead(t.Context(), d, srv.Client(t))
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cannot read the connection details of cluster 3", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 			require.Empty(t, d.Id())
 		})
 	}
