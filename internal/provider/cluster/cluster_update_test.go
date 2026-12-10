@@ -41,7 +41,7 @@ func TestResourceClusterUpdateMinNodesInstance(t *testing.T) {
 			name:       "no node is ACTIVE",
 			instanceID: 0,
 			nodes:      `[]`,
-			wantErr:    "cluster 42 has no ACTIVE node, so its node_type is unknown: try again when it has ACTIVE nodes",
+			wantErr:    "Cannot read the node type of cluster 42",
 		},
 		{
 			// The fake API fails the resize, so the update does not wait
@@ -50,7 +50,7 @@ func TestResourceClusterUpdateMinNodesInstance(t *testing.T) {
 			instanceID: 2,
 			nodes:      `[{"id":1,"status":"ACTIVE"},{"id":2,"status":"ACTIVE"},{"id":3,"status":"ACTIVE"}]`,
 			wantResize: `{"dcNodes":[{"dcId":5,"instanceTypeId":2,"wantedSize":6}]}`,
-			wantErr:    "error resizing cluster",
+			wantErr:    "Cannot resize cluster 42 to 6 nodes",
 		},
 	}
 
@@ -100,7 +100,7 @@ func TestResourceClusterUpdateMinNodesInstance(t *testing.T) {
 			diags := updateMinNodes(t.Context(), d, client)
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, tt.wantErr, diags[0].Summary)
 
 			mu.Lock()
 			defer mu.Unlock()
@@ -157,19 +157,22 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 	}{
 		{
 			name:         "no node is ACTIVE",
-			wantErr:      "cluster 42 has no ACTIVE node, so its node_type is unknown: try again when it has ACTIVE nodes",
+			wantErr:      "Cannot read the node type of cluster 42",
+			wantDetails:  []string{"the cluster has no ACTIVE node", "Try again when the cluster has ACTIVE nodes."},
 			wantMinNodes: "6",
 		},
 		{
 			name:         "the request list fails",
 			failList:     true,
-			wantErr:      "failed waiting for no in-progress cluster requests for cluster 42",
+			wantErr:      "Cannot resize cluster 42 to 3 nodes",
+			wantDetails:  []string{"API error 040023", "give them error code 040023"},
 			wantMinNodes: "6",
 		},
 		{
 			name:         "the resize call fails",
 			active:       true,
-			wantErr:      "error resizing cluster",
+			wantErr:      "Cannot resize cluster 42 to 3 nodes",
+			wantDetails:  []string{"API error 041002: General error resizing the cluster"},
 			wantMinNodes: "3",
 			wantResizes:  1,
 		},
@@ -336,7 +339,7 @@ func TestResourceClusterUpdateMinNodesState(t *testing.T) {
 			state, diags = ResourceCluster().Apply(t.Context(), state, diff, client)
 			require.True(t, diags.HasError())
 			require.Equal(t, tt.wantMinNodes, state.Attributes["min_nodes"])
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, tt.wantErr, diags[0].Summary)
 			for _, want := range tt.wantDetails {
 				require.Contains(t, diags[0].Detail, want)
 			}

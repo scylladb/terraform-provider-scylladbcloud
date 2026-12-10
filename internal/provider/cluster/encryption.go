@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
@@ -45,7 +46,7 @@ func expandEncryptionAtRest(cloud string, raw interface{}) (*model.EncryptionAtR
 			// not ask to encrypt on.
 			return nil, nil
 		}
-		return nil, fmt.Errorf("encryption at rest is not supported for cloud %q", cloud)
+		return nil, diagerr.Config(fmt.Errorf("encryption at rest is not supported for cloud %q", cloud))
 	}
 
 	// key_id is Optional+Computed, but reading it off the diff is safe here:

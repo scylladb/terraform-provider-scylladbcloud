@@ -70,7 +70,7 @@ func TestResourceClusterReadInstance(t *testing.T) {
 			instanceID: 0,
 			instance:   placeholderInstance,
 			nodes:      `[]`,
-			wantErr:    "cluster 42 has no ACTIVE node, so its node_type is unknown: try again when it has ACTIVE nodes",
+			wantErr:    "Cannot read the node type of cluster 42",
 		},
 		{
 			name:       "refresh when the instance lookup of the API fails",

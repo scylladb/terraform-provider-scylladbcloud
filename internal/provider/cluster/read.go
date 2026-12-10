@@ -2,12 +2,14 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -32,7 +34,7 @@ func stopIfDeleted(d *schema.ResourceData, cl *model.Cluster, err error) bool {
 func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	scyllaClient := meta.(*scylla.Client)
 
-	clusterID, diags := parseClusterID(d)
+	clusterID, diags := diagerr.ParseID(d.Id(), "cluster")
 	if diags != nil {
 		return diags
 	}
@@ -46,12 +48,13 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 	case stopIfDeleted(d, nil, err):
 		return nil
 	case err != nil:
-		return diag.Errorf("failed to list cluster requests for cluster %d: %s", clusterID, err)
+		return diagerr.Errorf(err, "Cannot read the create request of cluster %d", clusterID)
 	case len(reqs) != 1:
-		return diag.Errorf("unexpected number of cluster requests; expected 1, got %d: %+v", len(reqs), reqs)
+		return diagerr.WithAction(fmt.Errorf("the API sent %d create requests, but a cluster has 1", len(reqs)),
+			diagerr.Support, "Cannot read the create request of cluster %d", clusterID)
 	}
 	if err := schemautils.Set(d, "request_id", reqs[0].ID); err != nil {
-		return diag.FromErr(err)
+		return diagerr.Internal(err)
 	}
 
 	if !reqs[0].Completed() {
@@ -60,13 +63,13 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 		case stopIfDeleted(d, nil, err):
 			return nil
 		case err != nil:
-			return diag.Errorf("failed to wait for cluster request %d: %s", reqs[0].ID, err)
+			return diagerr.Errorf(err, "Cannot complete the create of cluster %d", clusterID)
 		}
 		if r.Failed() {
 			return failedCreateDiags(ctx, scyllaClient, d, r)
 		}
 		if err := r.Err(); err != nil {
-			return diag.Errorf("create of cluster %d did not complete: %s", clusterID, err)
+			return diagerr.Errorf(err, "Cannot complete the create of cluster %d", clusterID)
 		}
 	}
 
@@ -75,26 +78,27 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 	case stopIfDeleted(d, cluster, err):
 		return nil
 	case err != nil:
-		return diag.Errorf("failed to read cluster %d: %s", clusterID, err)
+		return diagerr.Errorf(err, "Cannot read cluster %d", clusterID)
 	}
 
 	p := scyllaClient.Meta.ProviderByID(cluster.CloudProviderID)
 	if p == nil {
-		return diag.Errorf("unexpected cloud provider %d for cluster %d", cluster.CloudProviderID, cluster.ID)
+		return diagerr.WithAction(fmt.Errorf("the provider does not know cloud provider ID %d of the cluster", cluster.CloudProviderID),
+			diagerr.Support, "Cannot read cluster %d", cluster.ID)
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return diag.Errorf("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
+		return datacenterCountDiag(cluster.ID, n)
 	}
 
 	instances, err := scyllaClient.ListCloudProviderInstancesPerRegion(ctx, cluster.CloudProviderID, cluster.Region.ID)
 	if err != nil {
-		return diag.Errorf("failed to list cloud provider instances for region %q: %s", cluster.Region.ExternalID, err)
+		return diagerr.Errorf(err, "Cannot read the node types of region %s for cluster %d", cluster.Region.ExternalID, cluster.ID)
 	}
 
 	instance, err := standardInstance(cluster, instances, p)
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.WithAction(err, diagerr.Support, "Cannot read cluster %d", cluster.ID)
 	}
 
 	// Without the instance, the read keeps node_type from the state, and the
@@ -106,7 +110,7 @@ func resourceClusterRead(ctx context.Context, d *schema.ResourceData, meta inter
 	caCert, warns := fetchCACertificate(ctx, scyllaClient, clusterID, d.Get("ca_certificate").(string))
 	err = setClusterKVs(d, cluster, p.CloudProvider.Name, instance, caCert, instances, p)
 	if err != nil {
-		return diag.Errorf("failed to set cluster values for cluster %d: %s", cluster.ID, err)
+		return diagerr.Internal(err)
 	}
 
 	// The plan shows no change for the values kept from the state, so say
@@ -143,7 +147,17 @@ func alternatorIsolationWarning(cluster *model.Cluster) diag.Diagnostics {
 // noActiveNodeDiag is the error for a cluster whose datacenter has no ACTIVE
 // node. The API then reports instance ID 0, so the instance is unknown.
 func noActiveNodeDiag(clusterID int64) diag.Diagnostics {
-	return diag.Errorf("cluster %d has no ACTIVE node, so its node_type is unknown: try again when it has ACTIVE nodes", clusterID)
+	return diagerr.WithAction(errors.New("the cluster has no ACTIVE node, so its node_type is unknown"),
+		"Try again when the cluster has ACTIVE nodes.", "Cannot read the node type of cluster %d", clusterID)
+}
+
+// datacenterCountDiag is the error for a cluster that does not have exactly
+// 1 datacenter.
+func datacenterCountDiag(clusterID int64, n int) diag.Diagnostics {
+	return diagerr.WithAction(errors.New("the provider supports only clusters that have 1 datacenter"),
+		"If you added a datacenter outside of Terraform, remove the cluster from the Terraform state. "+
+			"If not, contact ScyllaDB Cloud support.",
+		"Cluster %d has %d datacenters", clusterID, n)
 }
 
 // fetchCACertificate retrieves the cluster's CA certificate. Clusters without
@@ -177,7 +191,7 @@ func standardInstance(cluster *model.Cluster, instances []model.CloudProviderIns
 
 	i := p.InstanceByIDFromInstances(cluster.Datacenter.InstanceID, instances)
 	if i == nil {
-		return nil, fmt.Errorf("unexpected instance ID for cluster %d: %d", cluster.ID, cluster.Datacenter.InstanceID)
+		return nil, fmt.Errorf("the provider does not know instance ID %d of the cluster", cluster.Datacenter.InstanceID)
 	}
 	return i, nil
 }

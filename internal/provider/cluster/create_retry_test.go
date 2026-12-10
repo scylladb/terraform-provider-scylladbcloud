@@ -21,7 +21,13 @@ func TestCreateErrorDiags(t *testing.T) {
 		clusters   []model.ClusterSummary // nil: no list call expected
 		wantDetail string
 	}{
-		{name: "rejected request", err: &scylla.APIError{StatusCode: http.StatusBadRequest, Message: "bad"}},
+		{
+			name: "rejected request",
+			err:  &scylla.APIError{StatusCode: http.StatusBadRequest, Code: "040712", Message: "Cluster name is invalid"},
+			wantDetail: "API error 040712: Cluster name is invalid\n\n" +
+				"Correct the problem that the API error shows. Then try again. " +
+				"If the error continues, contact ScyllaDB Cloud support and give them error code 040712.",
+		},
 		{
 			name:       "cluster with the name exists",
 			err:        unknown,
@@ -46,11 +52,8 @@ func TestCreateErrorDiags(t *testing.T) {
 
 			require.Len(t, diags, 1)
 			require.True(t, diags.HasError())
-			if tt.wantDetail == "" {
-				require.Empty(t, diags[0].Detail)
-			} else {
-				require.Contains(t, diags[0].Detail, tt.wantDetail)
-			}
+			require.Equal(t, `Cannot create cluster "test"`, diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantDetail)
 		})
 	}
 }
