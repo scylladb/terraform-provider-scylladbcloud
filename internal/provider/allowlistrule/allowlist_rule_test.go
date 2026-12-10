@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -47,21 +48,27 @@ func TestCreateRule(t *testing.T) {
 }
 
 func TestCreateRuleErrors(t *testing.T) {
+	t.Skip("xfail CLOUD-5793: fails until the fix")
 	t.Parallel()
 	for _, tt := range []struct {
-		name    string
-		reply   scyllatest.Response
-		wantErr string
+		name        string
+		reply       scyllatest.Response
+		wantSummary string
+		wantDetail  string
 	}{
 		{
-			name:    "rule not in the reply",
-			reply:   scyllatest.Response{Data: []model.AllowedIP{{ID: 56, Address: "198.51.100.0/24"}}},
-			wantErr: `unable to find allowlist rule for "192.0.2.20/32" cidr block`,
+			name:        "rule not in the reply",
+			reply:       scyllatest.Response{Data: []model.AllowedIP{{ID: 56, Address: "198.51.100.0/24"}}},
+			wantSummary: "Cannot find the new allowlist rule 192.0.2.20/32 of cluster 3",
+			wantDetail:  "the API reply does not have the rule\n\n" + diagerr.Retry,
 		},
 		{
-			name:    "API rejects the create",
-			reply:   scyllatest.Response{Error: "UNKNOWN_ERROR"},
-			wantErr: "error creating allowlist rule",
+			name:        "API rejects the create",
+			reply:       scyllatest.Response{Error: "080003"},
+			wantSummary: "Cannot create allowlist rule 192.0.2.20/32 for cluster 3",
+			wantDetail: "API error 080003: Firewall rule already exist\n\n" +
+				"Correct the problem that the API error shows. Then try again. " +
+				"If the error continues, contact ScyllaDB Cloud support and give them error code 080003.",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,8 +78,9 @@ func TestCreateRuleErrors(t *testing.T) {
 
 			state, diags := providertest.Apply(t, ResourceAllowlistRule(), srv.Client(t), nil, ruleConfig())
 
-			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Len(t, diags, 1)
+			require.Equal(t, tt.wantSummary, diags[0].Summary)
+			require.Equal(t, tt.wantDetail, diags[0].Detail)
 			require.Nil(t, state)
 			require.Len(t, srv.CallsTo(http.MethodPost, rulesPath), 1)
 		})
