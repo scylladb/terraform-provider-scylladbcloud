@@ -23,11 +23,10 @@ func resourceClusterV2() *schema.Resource {
 	return r
 }
 
-// resourceClusterUpgradeV2 migrates state from version 2 to version 3.
-// This migration adds the availability_zone_ids field which will be
-// populated on the next read from the server.
+// resourceClusterUpgradeV2 returns the state unchanged. The change from
+// version 2 to version 3 added only availability_zone_ids, which is optional
+// and computed, so the next read sets it. The SDK requires one upgrader for
+// each version below SchemaVersion, so this upgrader must stay.
 func resourceClusterUpgradeV2(_ context.Context, rawState map[string]any, _ any) (map[string]any, error) {
-	// availability_zone_ids is a new computed+optional field.
-	// No migration needed - the field will be populated on the next read.
 	return rawState, nil
 }
