@@ -226,7 +226,7 @@ func TestDeleteRuleGone(t *testing.T) {
 		{
 			name:    "the cluster lists the rule",
 			list:    scyllatest.Response{Data: []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "192.0.2.20/32"}}},
-			wantErr: `error deleting allowlist rule: Error "000002"`,
+			wantErr: "error deleting allowlist rule: API error 000002: Forbidden",
 		},
 		{
 			name:    "the list of rules fails",

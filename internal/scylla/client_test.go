@@ -116,6 +116,7 @@ func TestAPIErrors(t *testing.T) {
 		name     string
 		reply    scyllatest.Response
 		want     scylla.APIError
+		text     string
 		notFound bool
 	}{
 		{
@@ -125,24 +126,28 @@ func TestAPIErrors(t *testing.T) {
 				Code: "041201", StatusCode: http.StatusOK,
 				Message: "Encryption must be enabled to retrieve cluster public certificate",
 			},
+			text: "API error 041201: Encryption must be enabled to retrieve cluster public certificate",
 		},
 		{
 			name:  "error code without a message",
 			reply: scyllatest.Response{Error: "999999"},
 			want: scylla.APIError{
 				Code: "999999", StatusCode: http.StatusOK,
-				Message: "The provider has no message for this error code. Contact ScyllaDB Cloud support and give the error code",
+				Message: "The provider has no message for this error code",
 			},
+			text: "API error 999999: The provider has no message for this error code",
 		},
 		{
 			name:  "error text",
 			reply: scyllatest.Response{Error: "CLUSTER_DELETED"},
 			want:  scylla.APIError{Message: "CLUSTER_DELETED", StatusCode: http.StatusOK},
+			text:  "API error: CLUSTER_DELETED",
 		},
 		{
 			name:     "gateway status without an error",
 			reply:    scyllatest.Response{Status: http.StatusNotFound},
 			want:     scylla.APIError{Message: "Not Found", StatusCode: http.StatusNotFound},
+			text:     "API error: Not Found",
 			notFound: true,
 		},
 	} {
@@ -158,6 +163,7 @@ func TestAPIErrors(t *testing.T) {
 			tt.want.Method = http.MethodGet
 			tt.want.URL = srv.URL + "/account/1/cluster/3/certificate"
 			require.Equal(t, tt.want, *apiErr)
+			require.EqualError(t, err, tt.text)
 			require.Equal(t, tt.notFound, scylla.IsNotFound(err))
 		})
 	}

@@ -342,7 +342,7 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 				{
 					ConfigDirectory: testAccClusterDir,
 					ConfigVariables: badTGW,
-					ExpectError:     regexp.MustCompile(`Error "080011": Property data.tgwID validation failed`),
+					ExpectError:     regexp.MustCompile(`API error 080011: Property data.tgwID validation failed`),
 				},
 			},
 		),
