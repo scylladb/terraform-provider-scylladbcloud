@@ -47,16 +47,21 @@ func Apply(t testing.TB, r *schema.Resource, meta any, state *terraform.Instance
 // the raw config, as Terraform gives it to Apply.
 func Plan(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, config map[string]any) (*terraform.InstanceDiff, error) {
 	t.Helper()
+	return PlanRaw(t, r, meta, state, RawConfig(t, r, config))
+}
+
+// PlanRaw is Plan for a raw config, for example one with unknown values.
+func PlanRaw(t testing.TB, r *schema.Resource, meta any, state *terraform.InstanceState, raw cty.Value) (*terraform.InstanceDiff, error) {
+	t.Helper()
 	// PlanResourceChange gives CustomizeDiff the raw config through the
 	// state, so the plan state must have it too.
-	raw := rawConfig(t, r, config)
 	planState := &terraform.InstanceState{}
 	if state != nil {
 		planState = state.DeepCopy()
 	}
 	planState.RawConfig = raw
 
-	diff, err := r.Diff(context.Background(), planState, terraform.NewResourceConfigRaw(config), meta)
+	diff, err := r.Diff(context.Background(), planState, terraform.NewResourceConfigShimmed(raw, r.CoreConfigSchema()), meta)
 	if diff != nil {
 		diff.RawConfig = raw
 	}
@@ -77,11 +82,11 @@ func Destroy(t testing.TB, r *schema.Resource, meta any, state *terraform.Instan
 	return diags
 }
 
-// rawConfig converts config to the value that ResourceData.GetRawConfig
+// RawConfig converts config to the value that ResourceData.GetRawConfig
 // returns. Attributes and blocks that config does not set are null. Terraform
 // sends an empty list or set for a block that is not set, so code that reads
 // the raw value of a block needs the block in config.
-func rawConfig(t testing.TB, r *schema.Resource, config map[string]any) cty.Value {
+func RawConfig(t testing.TB, r *schema.Resource, config map[string]any) cty.Value {
 	t.Helper()
 	b, err := json.Marshal(config)
 	if err != nil {
