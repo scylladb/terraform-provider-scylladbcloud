@@ -22,6 +22,7 @@ func TestUpdateConnectionFields(t *testing.T) {
 			c := srv.MetaClient(t)
 			state := readConnection(t, srv, c)
 			serveStatusChange(t, srv)
+			serveRecreate(t, srv, "COMPLETED")
 			return c, srv, state
 		},
 		Values: map[string][2]any{

@@ -522,7 +522,6 @@ func serveRecreate(t *testing.T, srv *scyllatest.Server, status string) {
 // Only a PUT changes the data of a connection. It sends the whole
 // connection, so one PUT also applies the other changes.
 func TestUpdateConnectionData(t *testing.T) {
-	t.Skip("xfail CLOUD-5782: fails until the fix")
 	t.Parallel()
 	srv := scyllatest.New(t)
 	c := srv.MetaClient(t)
@@ -532,6 +531,11 @@ func TestUpdateConnectionData(t *testing.T) {
 	config := connectionConfig()
 	config["data"] = map[string]any{"tgwid": "tgw-2", "ramarn": "arn:aws:ram::1:resource-share/1"}
 	config["status"] = "INACTIVE"
+	diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew())
+	require.True(t, diff.Attributes["external_id"].NewComputed, "the plan must not keep the old external ID")
+
 	state, diags := providertest.Apply(t, ResourceClusterConnection(), c, state, config)
 
 	require.False(t, diags.HasError(), "%v", diags)
@@ -543,6 +547,53 @@ func TestUpdateConnectionData(t *testing.T) {
 	require.NotEmpty(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/request/80"))
 	require.Equal(t, "tgw-2", state.Attributes["data.tgwid"])
 	require.Equal(t, "tgw-attach-2", state.Attributes["external_id"])
+}
+
+// After a failed PUT, the connection is FAILED and has the new data, so the
+// plan has only a change of status. The API refuses a PATCH of a FAILED
+// connection, so the update sends the PUT again.
+func TestUpdateFailedConnection(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	srv.ServeCluster(scyllatest.Cluster(3))
+	srv.Reply(http.MethodGet, connectionPath, testConnection("FAILED"))
+	state, diags := providertest.Read(t, ResourceClusterConnection(), c, providertest.State("9", map[string]string{"cluster_id": "3"}))
+	require.False(t, diags.HasError(), "%v", diags)
+	serveRecreate(t, srv, "COMPLETED")
+
+	diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, connectionConfig())
+	require.NoError(t, err)
+	require.True(t, diff.Attributes["external_id"].NewComputed, "the plan must not keep the old external ID")
+
+	state, diags = providertest.Apply(t, ResourceClusterConnection(), c, state, connectionConfig())
+
+	require.False(t, diags.HasError(), "%v", diags)
+	puts := srv.CallsTo(http.MethodPut, connectionPath)
+	require.Len(t, puts, 1)
+	require.JSONEq(t, `{"name":"tgw","cidrList":["10.0.0.0/16"],"status":"ACTIVE",`+
+		`"data":{"tgwid":"tgw-1","ramarn":"arn:aws:ram::1:resource-share/1"}}`, string(puts[0].Body))
+	require.Empty(t, srv.CallsTo(http.MethodPatch, connectionPath))
+	require.Equal(t, "ACTIVE", state.Attributes["status"])
+	require.Equal(t, "tgw-attach-2", state.Attributes["external_id"])
+}
+
+// The PUT returns before the API makes the cloud resources. The update fails
+// when the cluster request fails.
+func TestUpdateConnectionDataRequestFails(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := readConnection(t, srv, c)
+	serveRecreate(t, srv, "FAILED")
+
+	config := connectionConfig()
+	config["data"] = map[string]any{"tgwid": "tgw-2", "ramarn": "arn:aws:ram::1:resource-share/1"}
+	_, diags := providertest.Apply(t, ResourceClusterConnection(), c, state, config)
+
+	require.True(t, diags.HasError())
+	require.Equal(t, "Cannot update cluster connection 9 of cluster 3", diags[0].Summary)
+	require.Len(t, srv.CallsTo(http.MethodPut, connectionPath), 1)
 }
 
 // Data that the API does not keep must plan no change. Else the change comes
@@ -595,6 +646,43 @@ func TestPlanPeeringData(t *testing.T) {
 			require.Equal(t, tt.wantChange, diff != nil && !diff.Empty(), "%v", diff)
 		})
 	}
+}
+
+// A peering without customervpcregion keeps its region, also when another key
+// changes. Without the region, the PUT would move the peering to the region of
+// the cluster.
+func TestUpdatePeeringKeepsRegion(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	srv.ServeCluster(scyllatest.Cluster(3))
+	conn := testConnection("ACTIVE")
+	conn.Type = "AWS_VPC_PEERING"
+	conn.Data = map[string]string{"CustomerVPCID": "vpc-1", "CustomerAccountID": "123456789012", "CustomerVPCRegion": "us-west-2"}
+	srv.Reply(http.MethodGet, connectionPath, conn)
+	state, diags := providertest.Read(t, ResourceClusterConnection(), c, providertest.State("9", map[string]string{"cluster_id": "3"}))
+	require.False(t, diags.HasError(), "%v", diags)
+	serveRecreate(t, srv, "COMPLETED")
+
+	config := connectionConfig()
+	config["type"] = "AWS_VPC_PEERING"
+	config["data"] = map[string]any{"customervpcid": "vpc-2", "customeraccountid": "123456789012"}
+	diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
+	require.NoError(t, err)
+	require.NotContains(t, diff.Attributes, "data.customervpcregion", "the plan must not show a removed region")
+
+	_, diags = providertest.Apply(t, ResourceClusterConnection(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	puts := srv.CallsTo(http.MethodPut, connectionPath)
+	require.Len(t, puts, 1)
+	var body struct {
+		Data map[string]string `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(puts[0].Body, &body))
+	require.Equal(t, map[string]string{
+		"customervpcid": "vpc-2", "customeraccountid": "123456789012", "customervpcregion": "us-west-2",
+	}, body.Data)
 }
 
 // The plan keeps all data of a new connection: the API refuses a key that it

@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -79,7 +80,13 @@ func ResourceClusterConnection() *schema.Resource {
 			},
 		},
 
-		CustomizeDiff: checkDatacenter,
+		CustomizeDiff: customdiff.All(
+			checkDatacenter,
+			// A PUT makes new cloud objects with a new external ID.
+			customdiff.ComputedIf("external_id", func(_ context.Context, d *schema.ResourceDiff, _ any) bool {
+				return d.Id() != "" && usesPUT(d)
+			}),
+		),
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(clusterConnectionRetryTimeout),
@@ -129,7 +136,8 @@ func ResourceClusterConnection() *schema.Resource {
 			},
 			"status": {
 				Description: "The connection status: `ACTIVE` or `INACTIVE`. A connection with `INACTIVE` is " +
-					"created as active and then turned off.",
+					"created as active and then turned off. If the API sets the status to `FAILED`, the next apply " +
+					"makes the connection again, with new cloud resources and a new `external_id`.",
 				Optional:         true,
 				Default:          "ACTIVE",
 				ValidateDiagFunc: validation.ToDiagFunc(validation.StringInSlice([]string{"ACTIVE", "INACTIVE"}, false)),
@@ -141,9 +149,11 @@ func ResourceClusterConnection() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"data": {
-				Description: "Connection Data. When an `AWS_VPC_PEERING` connection does not set `customervpcregion`, " +
-					"the API uses the region of the cluster. To move a peering back to the region of the cluster, " +
-					"set `customervpcregion` to that region.",
+				Description: "Connection Data. A change updates the connection in place. The connection gets new " +
+					"cloud resources and a new `external_id`, as a new connection does. When an `AWS_VPC_PEERING` " +
+					"connection does not set `customervpcregion`, a new connection uses the region of the cluster, and " +
+					"an existing connection keeps its region. To move a peering to another region, set " +
+					"`customervpcregion` to that region.",
 				Required: true,
 				Type:     schema.TypeMap,
 				ValidateDiagFunc: func(i interface{}, s cty.Path) diag.Diagnostics {
@@ -233,6 +243,19 @@ func keepsRegion(d changeGetter) bool {
 	region, _ := n.(map[string]any)["customervpcregion"].(string)
 	return d.Get("type") == "AWS_VPC_PEERING" && region == ""
 }
+
+// putData returns the data for the PUT. The PUT replaces all data, and the API
+// sets the region of the cluster for a peering without customervpcregion. So
+// a peering that keeps its region sends its current region.
+func putData(d changeGetter) map[string]string {
+	o, n := d.GetChange("data")
+	data := schemautils.ConvertMapToConcrete[string](n.(map[string]any))
+	if region, _ := o.(map[string]any)["customervpcregion"].(string); region != "" && keepsRegion(d) {
+		data["customervpcregion"] = region
+	}
+	return data
+}
+
 func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	var (
 		c                       = meta.(*scylla.Client)
@@ -451,14 +474,24 @@ func resourceClusterConnectionUpdate(ctx context.Context, d *schema.ResourceData
 		return diagerr.Internal(err)
 	}
 
-	req := model.ClusterConnectionUpdateRequest{
-		Name:     d.Get("name").(string),
-		CIDRList: cidrlist,
-		Status:   d.Get("status").(string),
+	name, status := d.Get("name").(string), d.Get("status").(string)
+	if usesPUT(d) {
+		err = recreateClusterConnection(ctx, c, int64(clusterID), connID, &model.ClusterConnectionRecreateRequest{
+			Name:     name,
+			CIDRList: cidrlist,
+			Data:     putData(d),
+			Status:   status,
+		})
+	} else {
+		err = updateClusterConnection(ctx, c, int64(clusterID), connID, &model.ClusterConnectionUpdateRequest{
+			Name:     name,
+			CIDRList: cidrlist,
+			Status:   status,
+		})
 	}
 
 	const failed = "Cannot update cluster connection %d of cluster %d"
-	if err := updateClusterConnection(ctx, c, int64(clusterID), connID, &req); err != nil {
+	if err != nil {
 		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
 
@@ -504,6 +537,24 @@ func updateClusterConnection(ctx context.Context, c *scylla.Client, clusterID, c
 		return err
 	}
 	return waitForClusterConnection(ctx, c, clusterID, connID, req.Status)
+}
+
+// usesPUT reports whether the update of d sends a PUT and not a PATCH. Only a
+// PUT changes the data. The API refuses a PATCH of a FAILED connection, for
+// example after a failed PUT, but a PUT makes it again.
+func usesPUT(d changeGetter) bool {
+	oldStatus, _ := d.GetChange("status")
+	return dataChanged(d) || oldStatus == "FAILED"
+}
+
+// recreateClusterConnection sends the PUT and waits until its cluster request
+// is complete. The API sets the requested status before the request ends.
+func recreateClusterConnection(ctx context.Context, c *scylla.Client, clusterID, connID int64, req *model.ClusterConnectionRecreateRequest) error {
+	requestID, err := c.RecreateConnection(ctx, clusterID, connID, req)
+	if err != nil {
+		return err
+	}
+	return c.AwaitClusterRequest(ctx, requestID)
 }
 
 // connectionPendingStatuses returns the statuses that a connection can have

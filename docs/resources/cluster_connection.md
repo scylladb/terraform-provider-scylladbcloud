@@ -38,14 +38,14 @@ output "scylladbcloud_cluster_connection_id" {
 
 - `cidrlist` (List of String) List of CIDRs to route to the cluster connection
 - `cluster_id` (Number) Cluster ID. Changing it replaces the connection.
-- `data` (Map of String) Connection Data. When an `AWS_VPC_PEERING` connection does not set `customervpcregion`, the API uses the region of the cluster. To move a peering back to the region of the cluster, set `customervpcregion` to that region.
+- `data` (Map of String) Connection Data. A change updates the connection in place. The connection gets new cloud resources and a new `external_id`, as a new connection does. When an `AWS_VPC_PEERING` connection does not set `customervpcregion`, a new connection uses the region of the cluster, and an existing connection keeps its region. To move a peering to another region, set `customervpcregion` to that region.
 - `datacenter` (String) Cluster datacenter name
 - `type` (String) Connection Type: `AWS_TGW_ATTACHMENT`, `AWS_VPC_PEERING` or `GCP_VPC_PEERING`. Changing it replaces the connection. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.
 
 ### Optional
 
 - `name` (String) Cluster Connection Name
-- `status` (String) The connection status: `ACTIVE` or `INACTIVE`. A connection with `INACTIVE` is created as active and then turned off.
+- `status` (String) The connection status: `ACTIVE` or `INACTIVE`. A connection with `INACTIVE` is created as active and then turned off. If the API sets the status to `FAILED`, the next apply makes the connection again, with new cloud resources and a new `external_id`.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
