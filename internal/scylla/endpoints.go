@@ -40,15 +40,6 @@ func (c *Client) ListScyllaVersions(ctx context.Context) (*model.ScyllaVersions,
 	return &result, nil
 }
 
-func (c *Client) ListCloudProviderInstances(ctx context.Context, providerID int64) ([]model.CloudProviderInstance, error) {
-	var result model.CloudProviderRegions
-	path := fmt.Sprintf("/deployment/cloud-provider/%d/regions", providerID)
-	if err := c.get(ctx, path, &result, "defaults", "true"); err != nil {
-		return nil, err
-	}
-	return result.Instances, nil
-}
-
 func (c *Client) ListCloudProviderInstancesPerRegion(ctx context.Context, providerID int64, regionID int64) ([]model.CloudProviderInstance, error) {
 	var result model.CloudProviderInstances
 	path := fmt.Sprintf("/deployment/cloud-provider/%d/region/%d", providerID, regionID)
@@ -140,7 +131,7 @@ func (c *Client) Connect(ctx context.Context, clusterID int64) (*model.ClusterCo
 		return nil, err
 	}
 
-	fix_sf3112(&result) // TODO(rjeczalik): remove when scylladb/siren-frontend#3112 gets fixed
+	dropEmptyAddresses(&result)
 
 	return &result, nil
 }
@@ -380,18 +371,6 @@ func (c *Client) GetDataCenter(ctx context.Context, clusterID, dcID int64) (resu
 	return result, err
 }
 
-func (c *Client) ListClusterNodes(ctx context.Context, clusterID int64) ([]model.Node, error) {
-	var result model.Nodes
-
-	path := fmt.Sprintf("/account/%d/cluster/%d/nodes", c.AccountID, clusterID)
-
-	if err := c.get(ctx, path, &result, "enriched", "true"); err != nil {
-		return nil, err
-	}
-
-	return result.Nodes, nil
-}
-
 func (c *Client) ListClusterVPCPeerings(ctx context.Context, clusterID int64) ([]model.VPCPeering, error) {
 	var result []model.VPCPeering
 
@@ -501,7 +480,10 @@ func (c *Client) DeleteClusterConnection(ctx context.Context, clusterID, connect
 	return c.delete(ctx, path, nil)
 }
 
-func fix_sf3112(c *model.ClusterConnectionInformation) {
+// dropEmptyAddresses removes empty strings from the address lists. For a
+// cluster without DNS, the API puts the public IP of each node in the list,
+// also when the node has none, for example in a private cluster.
+func dropEmptyAddresses(c *model.ClusterConnectionInformation) {
 	for i := range c.Datacenters {
 		dc := &c.Datacenters[i]
 

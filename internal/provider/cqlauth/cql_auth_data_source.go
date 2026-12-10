@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
@@ -32,11 +33,11 @@ func DataSourceCQLAuth() *schema.Resource {
 				Description: "Cluster ID",
 				Type:        schema.TypeInt,
 				Required:    true,
-				ValidateFunc: func(i interface{}, s string) ([]string, []error) {
-					if i.(int) < 1 {
-						return nil, []error{fmt.Errorf("cluster_id must be greater than 0")}
+				ValidateDiagFunc: func(v any, _ cty.Path) diag.Diagnostics {
+					if v.(int) < 1 {
+						return diag.Errorf("cluster_id must be greater than 0")
 					}
-					return nil, nil
+					return nil
 				},
 			},
 			"datacenter": {

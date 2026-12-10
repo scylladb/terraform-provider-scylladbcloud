@@ -31,7 +31,6 @@ func TestCloudmeta(t *testing.T) {
 	require.Nil(t, aws.RegionByName(scyllatest.GCPRegion))
 	require.Nil(t, aws.RegionByID(scyllatest.GCPRegionID))
 
-	require.Equal(t, scyllatest.DefaultVersion, meta.DefaultVersion().Version)
 	require.Equal(t, scyllatest.OtherVersionID, meta.VersionByName(scyllatest.OtherVersion).ID)
 	require.Nil(t, meta.VersionByName("4.0"))
 

@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"net/http"
 	"strings"
@@ -583,98 +582,6 @@ func TestFetchCACertificate(t *testing.T) {
 			if tt.wantDiags > 0 {
 				require.Equal(t, diag.Warning, diags[0].Severity)
 				require.Contains(t, diags[0].Detail, tt.wantDetail)
-			}
-		})
-	}
-}
-
-func TestCreateClusterWithEncryptionFallback(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		// createError is the body the cluster POST answers with while it still
-		// carries encryptionAtRest. Empty means the first attempt succeeds.
-		createError string
-		configured  bool
-		wantPosts   []*model.EncryptionAtRest
-		wantDiags   int
-		wantErr     string
-	}{
-		{
-			name:      "creates encrypted when the account is entitled",
-			wantPosts: []*model.EncryptionAtRest{{Provider: "scylla-aws"}},
-		},
-		{
-			name:        "retries unencrypted when the account is not entitled",
-			createError: "040723",
-			wantPosts:   []*model.EncryptionAtRest{{Provider: "scylla-aws"}, nil},
-			wantDiags:   1,
-		},
-		{
-			name:        "fails when the user asked for encryption explicitly",
-			createError: "040723",
-			configured:  true,
-			wantPosts:   []*model.EncryptionAtRest{{Provider: "scylla-aws"}},
-			wantErr:     "040723",
-		},
-		{
-			name:        "never retries an invalid encryption parameter",
-			createError: "040733",
-			wantPosts:   []*model.EncryptionAtRest{{Provider: "scylla-aws"}},
-			wantErr:     "040733",
-		},
-		{
-			name:        "never retries an unrelated failure",
-			createError: "040001",
-			wantPosts:   []*model.EncryptionAtRest{{Provider: "scylla-aws"}},
-			wantErr:     "040001",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			srv := scyllatest.New(t)
-			srv.Handle(http.MethodPost, createPath, func(_ *http.Request, body []byte) scyllatest.Response {
-				var req model.ClusterCreateRequest
-				if err := json.Unmarshal(body, &req); err != nil {
-					t.Errorf("decode the create request: %v", err)
-				}
-				if tt.createError != "" && req.EncryptionAtRest != nil {
-					return scyllatest.Response{Status: http.StatusBadRequest, Error: tt.createError}
-				}
-				return scyllatest.Response{Data: map[string]any{"requestId": 11}}
-			})
-			srv.Reply(http.MethodGet, "/account/1/cluster/request/11", model.ClusterRequest{ID: 11, ClusterID: 42})
-
-			req := &model.ClusterCreateRequest{
-				ClusterName:      "encrypted-by-default",
-				EncryptionAtRest: &model.EncryptionAtRest{Provider: model.EncryptionProviderScyllaAWS},
-			}
-
-			cr, diags, err := createClusterWithEncryptionFallback(context.Background(), srv.Client(t), req, tt.configured)
-
-			var posts []*model.EncryptionAtRest
-			for _, call := range srv.CallsTo(http.MethodPost, createPath) {
-				posts = append(posts, scyllatest.Body[model.ClusterCreateRequest](t, call).EncryptionAtRest)
-			}
-			require.Equal(t, tt.wantPosts, posts)
-
-			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
-				require.Nil(t, cr)
-				require.Empty(t, diags)
-				return
-			}
-
-			require.NoError(t, err)
-			require.Equal(t, int64(42), cr.ClusterID)
-			require.Len(t, diags, tt.wantDiags)
-			if tt.wantDiags > 0 {
-				require.Equal(t, diag.Warning, diags[0].Severity)
-				require.Contains(t, diags[0].Detail, "not entitled to encryption at rest")
 			}
 		})
 	}

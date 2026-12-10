@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 type CloudProvider struct {
@@ -79,7 +78,6 @@ type CloudProviderInstance struct {
 	LicenseCostOnDemandPerHour  json.Number `json:"licenseCostOnDemandPerHour"`
 	SubscriptionCostHourly      json.Number `json:"subscriptionCostHourly"`
 	InstanceCostHourly          json.Number `json:"instanceCostHourly"`
-	FreeTierHours               int64       `json:"freeTierHours"`
 	Family                      string      `json:"instanceFamily"`
 }
 
@@ -252,9 +250,6 @@ type Cluster struct {
 	ScyllaVersion       *ScyllaVersion       `json:"scyllaVersion"`
 	Region              *CloudProviderRegion `json:"region"`
 	Datacenter          *Datacenter          `json:"dc"`
-	FreeTier            *ExpirationTime      `json:"freeTier"`
-	JumpStart           *ExpirationTime      `json:"jumpStart"`
-	Progress            *Progress            `json:"progress"`
 
 	ReplicationFactor        int64        `json:"replicationFactor,omitempty"`
 	BroadcastType            string       `json:"broadcastType,omitempty"`
@@ -272,11 +267,6 @@ type Cluster struct {
 	// EncryptionAtRest is absent when the cluster does not use encryption at
 	// rest; its presence is the status signal.
 	EncryptionAtRest *EncryptionAtRest `json:"encryptionAtRest,omitempty"`
-}
-
-type Progress struct {
-	ProgressPercent     int64  `json:"ProgressPercent"`
-	ProgressDescription string `json:"ProgressDescription"`
 }
 
 // ClusterCertificate is the cluster's TLS CA certificate used for
@@ -299,11 +289,6 @@ type ClusterSummary struct {
 	DCCount int `json:"dcCount"`
 }
 
-type ExpirationTime struct {
-	ExpirationDate    string `json:"expirationDate"`
-	ExpirationSeconds int64  `json:"expirationSeconds"`
-	CreationTime      string `json:"creationTime"`
-}
 type ScalingMode string
 
 const (
@@ -407,16 +392,6 @@ type Node struct {
 	Status           string               `json:"status"`
 }
 
-type AccountDeal struct {
-	Type           string
-	ProviderID     int
-	IsEligible     bool
-	ExpirationDate *time.Time `json:",omitempty" yaml:",omitempty"`
-	StartDate      *time.Time `json:",omitempty" yaml:",omitempty"`
-	Total          uint       `json:",omitempty" yaml:",omitempty"`
-	Used           uint       `json:",omitempty" yaml:",omitempty"`
-}
-
 type VPC struct {
 	ClusterID       int64  `json:"clusterID"`
 	ID              int64  `json:"id"`
@@ -439,19 +414,18 @@ type VPCPeeringRequest struct {
 }
 
 type VPCPeering struct {
-	ExternalID       string   `json:"externalId"`
-	ID               int64    `json:"id"`
-	NetworkName      string   `json:"networkName"`
-	OwnerID          string   `json:"ownerId"`
-	VPCID            string   `json:"vpcId"`
-	CIDRList         []string `json:"cidrList"`
-	CIDRListVerified []string `json:"cidrBlockVerified"`
-	Region           string   `json:"region"`   // AWS region name, empty for GCP
-	RegionID         int64    `json:"regionId"` // 0 for an AWS region without clusters
-	ProjectID        string   `json:"projectID"`
-	Status           string   `json:"status"`
-	ExpiresAt        string   `json:"expiresAt"`
-	AllowCQL         bool     `json:"allowCql"`
+	ExternalID  string   `json:"externalId"`
+	ID          int64    `json:"id"`
+	NetworkName string   `json:"networkName"`
+	OwnerID     string   `json:"ownerId"`
+	VPCID       string   `json:"vpcId"`
+	CIDRList    []string `json:"cidrList"`
+	Region      string   `json:"region"`   // AWS region name, empty for GCP
+	RegionID    int64    `json:"regionId"` // 0 for an AWS region without clusters
+	ProjectID   string   `json:"projectID"`
+	Status      string   `json:"status"`
+	ExpiresAt   string   `json:"expiresAt"`
+	AllowCQL    bool     `json:"allowCql"`
 }
 
 func (vp *VPCPeering) NetworkLink() string {
@@ -507,10 +481,6 @@ type DatacenterConnection struct {
 
 type ClusterDetails struct {
 	Cluster Cluster `json:"cluster"`
-}
-
-type Nodes struct {
-	Nodes []Node `json:"nodes"`
 }
 
 func NodesByStatus(n []Node, status string) (f []Node) {
