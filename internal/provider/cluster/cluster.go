@@ -803,7 +803,7 @@ func ResourceCluster() *schema.Resource {
 				ValidateDiagFunc: validateReplicationFactorDiag,
 			},
 			"byoa_id": {
-				Description: "The ID of your account (BYOA) in ScyllaDB Cloud (only for AWS).",
+				Description: "The ID of your cloud account (BYOA) in ScyllaDB Cloud, on AWS or GCP. The cluster runs in this account.",
 				Optional:    true,
 				ForceNew:    true,
 				Type:        schema.TypeInt,
