@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -199,4 +200,55 @@ func sortedStrings(s *schema.Set) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// validateAvailabilityZoneIDs validates that the provided AZ IDs are valid for
+// the given region. The upper limit is the replication factor, which the plan
+// checks in validateConfiguredAvailabilityZones.
+func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAccountID, regionID int64, azIDs []string) error {
+	if len(azIDs) < 1 {
+		return errors.New("at least 1 availability zone ID is required")
+	}
+
+	// Check for duplicate AZ IDs.
+	seen := make(map[string]struct{}, len(azIDs))
+	var duplicates []string
+	for _, azID := range azIDs {
+		if _, ok := seen[azID]; ok {
+			duplicates = append(duplicates, azID)
+		} else {
+			seen[azID] = struct{}{}
+		}
+	}
+	if len(duplicates) > 0 {
+		return fmt.Errorf("duplicate availability zone IDs are not allowed: %v", duplicates)
+	}
+
+	// Validate available AZ IDs.
+	availableAZs, err := c.ListAvailabilityZoneIDs(ctx, cloudAccountID, regionID)
+	if err != nil {
+		return fmt.Errorf("failed to list availability zones for region: %w", err)
+	}
+
+	availableSet := make(map[string]struct{}, len(availableAZs))
+	for _, az := range availableAZs {
+		availableSet[az] = struct{}{}
+	}
+
+	var invalidAZs []string
+	for _, azID := range azIDs {
+		if _, ok := availableSet[azID]; !ok {
+			invalidAZs = append(invalidAZs, azID)
+		}
+	}
+
+	if len(invalidAZs) > 0 {
+		return fmt.Errorf(
+			"invalid availability zone IDs %v; available AZ IDs for this region are: %v",
+			invalidAZs,
+			availableAZs,
+		)
+	}
+
+	return nil
 }
