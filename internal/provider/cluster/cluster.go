@@ -931,7 +931,7 @@ func ResourceCluster() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"enable_vpc_peering": {
-				Description: "Whether to enable VPC peering for the cluster.",
+				Description: "Whether the cluster uses private IP addresses only. Defaults to true. If true, clients can connect to the cluster only through a private connection, such as a `scylladbcloud_vpc_peering` or a `scylladbcloud_cluster_connection` (VPC peering, or a transit gateway on AWS). If false, the nodes get public IP addresses. Changing it replaces the cluster.",
 				Optional:    true,
 				ForceNew:    true,
 				Type:        schema.TypeBool,
