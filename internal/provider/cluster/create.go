@@ -15,55 +15,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
-// createClusterWithEncryptionFallback creates the cluster, retrying once
-// without encryption at rest when the account is not entitled to it and the
-// user never asked for it.
-//
-// Encryption at rest is on by default, so an account without the entitlement
-// would otherwise fail every "terraform apply" over a setting it did not
-// choose. The retry is deliberately narrow: only error 040723, which the API
-// rejects on the cluster POST before anything is provisioned. Retrying on any
-// other error risks creating a second cluster, because CreateCluster also
-// fetches the cluster request it just enqueued.
-//
-// An explicitly configured block always fails hard - a user who asked for
-// encryption must not silently get an unencrypted cluster.
-func createClusterWithEncryptionFallback(
-	ctx context.Context,
-	c *scylla.Client,
-	req *model.ClusterCreateRequest,
-	encryptionConfigured bool,
-) (*model.ClusterRequest, diag.Diagnostics, error) {
-	cr, err := c.CreateCluster(ctx, req)
-	if err == nil {
-		return cr, nil, nil
-	}
-
-	if encryptionConfigured || req.EncryptionAtRest == nil || !scylla.IsEncryptionAtRestUnavailableErr(err) {
-		return nil, nil, err
-	}
-
-	tflog.Debug(ctx, "Account is not entitled to encryption at rest; retrying without it", map[string]interface{}{
-		"cluster_name": req.ClusterName,
-	})
-
-	req.EncryptionAtRest = nil
-
-	cr, err = c.CreateCluster(ctx, req)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return cr, diag.Diagnostics{{
-		Severity: diag.Warning,
-		Summary:  fmt.Sprintf("Cluster %q was created without encryption at rest", req.ClusterName),
-		Detail: "This account is not entitled to encryption at rest, which new clusters use by " +
-			"default. The cluster was created unencrypted. Contact ScyllaDB Cloud support to " +
-			`enable it, or set "enabled = false" in the "encryption_at_rest" block to silence ` +
-			"this warning.",
-	}}, nil
-}
-
 // createErrorDiags returns the error of a failed cluster create. When the API
 // may have made the cluster, it looks for a cluster with the same name and
 // tells the user how to import it.
@@ -155,9 +106,7 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 		return diag.FromErr(err)
 	}
 
-	_, encryptionConfigured := configuredEncryptionAtRest(d.GetRawConfig())
-
-	cr, warns, err := createClusterWithEncryptionFallback(ctx, scyllaClient, clusterCreateRequest, encryptionConfigured)
+	cr, err := scyllaClient.CreateCluster(ctx, clusterCreateRequest)
 	if err != nil {
 		return createErrorDiags(ctx, scyllaClient, clusterCreateRequest.ClusterName, err)
 	}
@@ -166,38 +115,32 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 	// cluster in state as tainted, and the next apply replaces it.
 	d.SetId(strconv.FormatInt(cr.ClusterID, 10))
 
-	// fail keeps the warnings so far, such as the encryption fallback.
-	fail := func(format string, a ...any) diag.Diagnostics {
-		return append(warns, diag.Errorf(format, a...)...)
-	}
-
 	if err := schemautils.Set(d, "request_id", cr.ID); err != nil {
-		return fail("%s", err)
+		return diag.FromErr(err)
 	}
 
 	if err := scyllaClient.AwaitClusterRequest(ctx, cr.ID); err != nil {
-		return fail("failed to wait for request %d creating cluster %d: %s", cr.ID, cr.ClusterID, err)
+		return diag.Errorf("failed to wait for request %d creating cluster %d: %s", cr.ID, cr.ClusterID, err)
 	}
 
 	cluster, err := scyllaClient.GetCluster(ctx, cr.ClusterID)
 	if err != nil {
-		return fail("failed to read cluster %d: %s", cr.ClusterID, err)
+		return diag.Errorf("failed to read cluster %d: %s", cr.ClusterID, err)
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return fail("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
+		return diag.Errorf("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
 	}
 
 	instance, err := standardInstance(cluster, instances, cloudProvider)
 	if err != nil {
-		return fail("%s", err)
+		return diag.FromErr(err)
 	}
-	caCert, certWarns := fetchCACertificate(ctx, scyllaClient, cluster.ID, "")
-	warns = append(warns, certWarns...)
+	caCert, warns := fetchCACertificate(ctx, scyllaClient, cluster.ID, "")
 
 	err = setClusterKVs(d, cluster, cloudProvider.CloudProvider.Name, instance, caCert, instances, cloudProvider)
 	if err != nil {
-		return fail("failed to set cluster values for cluster %d: %s", cluster.ID, err)
+		return append(warns, diag.Errorf("failed to set cluster values for cluster %d: %s", cluster.ID, err)...)
 	}
 
 	return warns

@@ -71,17 +71,15 @@ func testClusterData(t *testing.T) *schema.ResourceData {
 
 // A cluster whose create fails still runs and costs money, so Create must
 // keep its ID in state.
-// Every failure after the API returned the create request must keep the ID,
-// and keep the warnings so far.
+// Every failure after the API returned the create request must keep the ID.
 func TestCreateKeepsIDWhenALaterStepFails(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name        string
-		final       string // status of the create request after QUEUED
-		setup       func(*scyllatest.Server)
-		stopInWait  bool // the context ends during the wait, as at the create timeout
-		wantErr     string
-		wantWarning string
+		name       string
+		final      string // status of the create request after QUEUED
+		setup      func(*scyllatest.Server)
+		stopInWait bool // the context ends during the wait, as at the create timeout
+		wantErr    string
 	}{
 		{name: "request fails", final: "FAILED", wantErr: "cluster request ID 9 failed (CREATE_CLUSTER at 30%): Not enough capacity"},
 		// The context can end in a poll or between polls, so only the prefix is fixed.
@@ -93,18 +91,6 @@ func TestCreateKeepsIDWhenALaterStepFails(t *testing.T) {
 				srv.Fail(http.MethodGet, "/account/1/cluster/3", http.StatusInternalServerError, "Internal Server Error")
 			},
 			wantErr: "failed to read cluster 3",
-		},
-		{
-			name:  "warning of the encryption fallback is kept",
-			final: "FAILED",
-			setup: func(srv *scyllatest.Server) {
-				srv.Sequence(http.MethodPost, "/account/1/cluster",
-					scyllatest.Response{Status: http.StatusBadRequest, Error: "040723"},
-					scyllatest.Response{Data: map[string]any{"requestId": testRequestID}},
-				)
-			},
-			wantErr:     "cluster request ID 9 failed",
-			wantWarning: "was created without encryption at rest",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,9 +119,6 @@ func TestCreateKeepsIDWhenALaterStepFails(t *testing.T) {
 
 			require.True(t, diags.HasError())
 			require.Contains(t, diagSummaries(diags), tt.wantErr)
-			if tt.wantWarning != "" {
-				require.Contains(t, diagSummaries(diags), tt.wantWarning)
-			}
 			require.Equal(t, "3", d.Id())
 			require.Equal(t, testRequestID, d.Get("request_id"))
 		})
