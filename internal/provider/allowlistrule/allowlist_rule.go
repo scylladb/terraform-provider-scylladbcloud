@@ -2,11 +2,14 @@ package allowlistrule
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -78,12 +81,13 @@ func resourceAllowlistRuleCreate(ctx context.Context, d *schema.ResourceData, me
 	// the network. Only the network lets it find a deleted rule again.
 	cidrBlock, err := network(d.Get("cidr_block").(string))
 	if err != nil {
-		return diag.Errorf("error parsing cidr_block: %s", err)
+		return diagerr.WithAction(err, `Set "cidr_block" to a CIDR block, such as 192.0.2.0/24.`,
+			"Cannot read cidr_block %q", d.Get("cidr_block"))
 	}
 
 	rules, err := c.CreateAllowlistRule(ctx, int64(clusterID), cidrBlock)
 	if err != nil {
-		return diag.Errorf("error creating allowlist rule: %s", err)
+		return diagerr.Errorf(err, "Cannot create allowlist rule %s for cluster %d", cidrBlock, clusterID)
 	}
 
 	for i := range rules {
@@ -96,11 +100,12 @@ func resourceAllowlistRuleCreate(ctx context.Context, d *schema.ResourceData, me
 	}
 
 	if rule == nil {
-		return diag.Errorf("unable to find allowlist rule for %q cidr block", cidrBlock)
+		return diagerr.WithAction(errors.New("the API reply does not have the rule"), diagerr.Retry,
+			"Cannot find the new allowlist rule %s of cluster %d", cidrBlock, clusterID)
 	}
 
 	d.SetId(strconv.Itoa(int(rule.ID)))
-	return diag.FromErr(schemautils.Set(d, "rule_id", rule.ID))
+	return diagerr.Internal(schemautils.Set(d, "rule_id", rule.ID))
 }
 
 // network returns the network of the CIDR block s in canonical form, as the
@@ -127,14 +132,14 @@ func resourceAllowlistRuleRead(ctx context.Context, d *schema.ResourceData, meta
 		rule    *model.AllowedIP
 	)
 
-	ruleID, err := strconv.ParseInt(d.Id(), 10, 64)
-	if err != nil {
-		return diag.Errorf("error reading id=%q: %s", d.Id(), err)
+	ruleID, diags := diagerr.ParseID(d.Id(), "allowlist rule")
+	if diags != nil {
+		return diags
 	}
 
 	clusters, unreadable, err := c.ListClusters(ctx)
 	if err != nil {
-		return diag.Errorf("error reading cluster list: %s", err)
+		return diagerr.Errorf(err, "Cannot read the clusters of the account to find allowlist rule %d", ruleID)
 	}
 
 	// The rules of a cluster are read by its ID, also while it has no
@@ -145,7 +150,7 @@ lookup:
 
 		rules, err := c.ListAllowlistRules(ctx, cl.ID)
 		if err != nil {
-			return diag.Errorf("error reading allowlist rules for cluster ID=%d: %s", cl.ID, err)
+			return diagerr.Errorf(err, "Cannot read the allowlist rules of cluster %d to find allowlist rule %d", cl.ID, ruleID)
 		}
 
 		for j := range rules {
@@ -160,8 +165,9 @@ lookup:
 	}
 
 	if rule == nil && unreadable > 0 {
-		return diag.Errorf("allowlist rule %d was not found, but %d of the clusters of the account could not be read, "+
-			"and they may have it: try again later", ruleID, unreadable)
+		return diagerr.WithAction(
+			fmt.Errorf("the API cannot read %d of the clusters of the account, and they can have the rule", unreadable),
+			diagerr.Retry, "Cannot find allowlist rule %d", ruleID)
 	}
 
 	if rule == nil || cluster == nil {
@@ -173,32 +179,36 @@ lookup:
 	s.Set("cidr_block", rule.Address)
 	s.Set("cluster_id", cluster.ID)
 	s.Set("rule_id", rule.ID)
-	return diag.FromErr(s.Err())
+	return diagerr.Internal(s.Err())
 }
 
 func resourceAllowlistRuleDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
-	ruleID, err := strconv.ParseInt(d.Id(), 10, 64)
-	if err != nil {
-		return diag.Errorf("error reading id=%q: %s", d.Id(), err)
+	ruleID, diags := diagerr.ParseID(d.Id(), "allowlist rule")
+	if diags != nil {
+		return diags
 	}
 
 	v, ok := d.GetOk("cluster_id")
 	if !ok {
-		return diag.Errorf("unable to read cluster ID from state file")
+		return diagerr.WithAction(nil, diagerr.Support, "The state of allowlist rule %d has no cluster_id", ruleID)
 	}
 	clusterID := int64(v.(int))
 
-	err = c.DeleteAllowlistRule(ctx, clusterID, ruleID)
+	err := c.DeleteAllowlistRule(ctx, clusterID, ruleID)
 	switch {
 	case err == nil, scylla.IsDeletedErr(err):
 		return nil
 	case scylla.IsForbiddenErr(err):
 		return checkRuleGone(ctx, c, clusterID, ruleID, err)
 	default:
-		return diag.Errorf("error deleting allowlist rule: %s", err)
+		return deleteFailed(err, clusterID, ruleID)
 	}
+}
+
+func deleteFailed(err error, clusterID, ruleID int64) diag.Diagnostics {
+	return diagerr.Errorf(err, "Cannot delete allowlist rule %d of cluster %d", ruleID, clusterID)
 }
 
 // checkRuleGone returns no error when the cluster does not list the rule.
@@ -211,10 +221,10 @@ func checkRuleGone(ctx context.Context, c *scylla.Client, clusterID, ruleID int6
 	case scylla.IsDeletedErr(err):
 		return nil
 	case err != nil:
-		return diag.Errorf("error deleting allowlist rule: %s, and the check for the rule in cluster %d failed: %s",
-			deleteErr, clusterID, err)
+		return deleteFailed(fmt.Errorf("%w, and the check for the rule in the cluster failed: %w", deleteErr, err),
+			clusterID, ruleID)
 	case slices.ContainsFunc(rules, func(r model.AllowedIP) bool { return r.ID == ruleID }):
-		return diag.Errorf("error deleting allowlist rule: %s", deleteErr)
+		return deleteFailed(deleteErr, clusterID, ruleID)
 	default:
 		return nil
 	}

@@ -48,7 +48,6 @@ func TestCreateRule(t *testing.T) {
 }
 
 func TestCreateRuleErrors(t *testing.T) {
-	t.Skip("xfail CLOUD-5793: fails until the fix")
 	t.Parallel()
 	for _, tt := range []struct {
 		name        string
@@ -180,7 +179,8 @@ func TestReadReportsStateSetError(t *testing.T) {
 	_, diags := providertest.Read(t, r, srv.Client(t), providertest.State("57", nil))
 
 	require.True(t, diags.HasError(), "the read discarded the error of setting cidr_block")
-	require.Contains(t, diags[0].Summary, "cidr_block")
+	require.Equal(t, "The provider has an internal error", diags[0].Summary)
+	require.Contains(t, diags[0].Detail, "cidr_block")
 }
 
 func TestDeleteRule(t *testing.T) {
@@ -192,7 +192,7 @@ func TestDeleteRule(t *testing.T) {
 	}{
 		{name: "deleted", reply: scyllatest.Response{}},
 		{name: "cluster already deleted", reply: scyllatest.Response{Error: "040001"}},
-		{name: "API error", reply: scyllatest.Response{Error: "UNKNOWN_ERROR"}, wantErr: "error deleting allowlist rule"},
+		{name: "API error", reply: scyllatest.Response{Error: "040901"}, wantErr: "API error 040901: General error deleting the firewall allowed ip"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -207,8 +207,9 @@ func TestDeleteRule(t *testing.T) {
 				require.False(t, diags.HasError(), "%v", diags)
 				return
 			}
-			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Len(t, diags, 1)
+			require.Equal(t, "Cannot delete allowlist rule 57 of cluster 3", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 		})
 	}
 }
@@ -234,12 +235,12 @@ func TestDeleteRuleGone(t *testing.T) {
 		{
 			name:    "the cluster lists the rule",
 			list:    scyllatest.Response{Data: []model.AllowedIP{{ID: 57, ClusterID: 3, Address: "192.0.2.20/32"}}},
-			wantErr: "error deleting allowlist rule: API error 000002: Forbidden",
+			wantErr: "API error 000002: Forbidden\n\n",
 		},
 		{
 			name:    "the list of rules fails",
-			list:    scyllatest.Response{Error: "000002"},
-			wantErr: "the check for the rule in cluster 3 failed",
+			list:    scyllatest.Response{Error: "000000"},
+			wantErr: "API error 000002: Forbidden, and the check for the rule in the cluster failed: API error 000000",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,8 +257,9 @@ func TestDeleteRuleGone(t *testing.T) {
 				require.False(t, diags.HasError(), "%v", diags)
 				return
 			}
-			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Len(t, diags, 1)
+			require.Equal(t, "Cannot delete allowlist rule 57 of cluster 3", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 		})
 	}
 }
@@ -314,8 +316,7 @@ func TestAllowlistRuleRead(t *testing.T) {
 		{
 			name:     "a cluster the API could not read may have the rule",
 			clusters: []string{unreadable, cluster43},
-			wantErr: "allowlist rule 9 was not found, but 1 of the clusters of the account could not be read, " +
-				"and they may have it: try again later",
+			wantErr:  "the API cannot read 1 of the clusters of the account, and they can have the rule\n\n" + diagerr.Retry,
 		},
 	}
 
@@ -365,7 +366,8 @@ func TestAllowlistRuleRead(t *testing.T) {
 
 			if tt.wantErr != "" {
 				require.True(t, diags.HasError())
-				require.Equal(t, tt.wantErr, diags[0].Summary)
+				require.Equal(t, "Cannot find allowlist rule 9", diags[0].Summary)
+				require.Equal(t, tt.wantErr, diags[0].Detail)
 				require.Equal(t, "9", d.Id(), "the rule must stay in the state")
 				require.Equal(t, 43, d.Get("cluster_id"), "the rule must keep its cluster_id")
 				return
