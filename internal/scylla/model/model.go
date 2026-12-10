@@ -472,6 +472,16 @@ type ClusterConnectionUpdateRequest struct {
 	Status   string   `json:"status"`
 }
 
+// ClusterConnectionRecreateRequest is the body of a PUT. The API sets the
+// connection to the values of the body. Only an empty CIDRList of a VPC
+// peering keeps the old list.
+type ClusterConnectionRecreateRequest struct {
+	Name     string            `json:"name"`
+	CIDRList []string          `json:"cidrList"`
+	Data     map[string]string `json:"data"`
+	Status   string            `json:"status"`
+}
+
 type ClusterConnection struct {
 	ID                int64             `json:"id"`
 	Name              string            `json:"name"`

@@ -93,6 +93,20 @@ func (c *Client) PatchConnection(
 	return c.connectionRequest(ctx, http.MethodPatch, clusterID, connectionID, req)
 }
 
+// RecreateConnection starts a PUT of a transit gateway or VPC peering
+// connection and returns the cluster request ID. The API removes the cloud
+// objects of the connection and makes them again from req. The connection
+// keeps its ID and gets a new external ID. Only a PUT changes the data of
+// these types.
+func (c *Client) RecreateConnection(
+	ctx context.Context,
+	clusterID int64,
+	connectionID int64,
+	req *model.ClusterConnectionRecreateRequest,
+) (requestID int64, err error) {
+	return c.connectionRequest(ctx, http.MethodPut, clusterID, connectionID, req)
+}
+
 // DeleteConnection starts deleting a connection and returns the cluster
 // request ID. The connection is gone when GetConnection returns an error that
 // satisfies IsConnectionGone.
@@ -104,7 +118,8 @@ func (c *Client) DeleteConnection(ctx context.Context, clusterID, connectionID i
 // sends a write again only when the API cannot have run it: when the client
 // could not connect, or after a 429, 423 or 425 answer. Sending a write twice
 // is harmful: a second create makes a second connection, a second update
-// conflicts with the first, and a second delete starts another delete.
+// conflicts with the first, a second PUT makes the cloud objects again, and a
+// second delete starts another delete.
 func (c *Client) connectionRequest(
 	ctx context.Context,
 	method string,
