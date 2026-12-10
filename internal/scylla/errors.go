@@ -129,30 +129,23 @@ type APIError struct {
 	StatusCode int
 }
 
+// makeError makes the error for the error field of an API reply. The field
+// holds an error code, or a text when the API has no code for the error.
 func makeError(text string, errCodes map[string]string, r *http.Response) *APIError {
-	var err APIError
+	err := &APIError{
+		URL:        r.Request.URL.String(),
+		Message:    text,
+		Method:     r.Request.Method,
+		StatusCode: r.StatusCode,
+	}
 	if _, e := strconv.Atoi(text); e == nil {
 		err.Code = text
-
-		switch text := errCodes[text]; {
-		case err.Message == "" && text == "":
-			err.Message = "Request has failed. For more details consult the error code"
-		case err.Message == "":
-			err.Message = text
-		case text != "":
-			err.Message = err.Message + " (" + text + ")"
+		err.Message = errCodes[text]
+		if err.Message == "" {
+			err.Message = "The provider has no message for this error code. Contact ScyllaDB Cloud support and give the error code"
 		}
-	} else {
-		err.Message = text
 	}
-	if err.URL == "" {
-		err.URL = r.Request.URL.String()
-	}
-	if err.StatusCode == 0 {
-		err.StatusCode = r.StatusCode
-	}
-	err.Method = r.Request.Method
-	return &err
+	return err
 }
 
 func (err *APIError) Error() string {

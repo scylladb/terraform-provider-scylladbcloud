@@ -1,6 +1,7 @@
 package scylla
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -16,7 +17,7 @@ func TestParseCodes(t *testing.T) {
 }
 
 // TestParseCodesPeerRegion checks the codes the API returns for a bad peer
-// region. Without a message, the error only says to consult the error code.
+// region. Without a message, the error does not say what is wrong.
 func TestParseCodesPeerRegion(t *testing.T) {
 	m, err := parse(codes, codesDelim, codesFunc)
 	if err != nil {
@@ -27,6 +28,13 @@ func TestParseCodesPeerRegion(t *testing.T) {
 		if m[code] == "" {
 			t.Errorf("no message for code %s", code)
 		}
+	}
+}
+
+func TestParseDuplicateKey(t *testing.T) {
+	_, err := parse([]byte("040001\tOne\n040001\tTwo\n"), codesDelim, codesFunc)
+	if err == nil || !strings.Contains(err.Error(), `duplicate key "040001"`) {
+		t.Fatalf("parse()=%v, want a duplicate key error", err)
 	}
 }
 

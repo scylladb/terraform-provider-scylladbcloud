@@ -132,7 +132,7 @@ func TestAPIErrors(t *testing.T) {
 			reply: scyllatest.Response{Error: "999999"},
 			want: scylla.APIError{
 				Code: "999999", StatusCode: http.StatusOK,
-				Message: "Request has failed. For more details consult the error code",
+				Message: "The provider has no message for this error code. Contact ScyllaDB Cloud support and give the error code",
 			},
 		},
 		{
@@ -162,4 +162,19 @@ func TestAPIErrors(t *testing.T) {
 			require.Equal(t, tt.notFound, scylla.IsNotFound(err))
 		})
 	}
+}
+
+// The API sends only the error code. The provider must show the message of
+// a code that its API calls can get, such as 040758 of a cluster create.
+func TestAPIErrorMessage(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Error(http.MethodPost, "/account/1/cluster", "040758")
+
+	_, err := srv.Client(t).CreateCluster(context.Background(), &model.ClusterCreateRequest{ClusterName: "test"})
+
+	var apiErr *scylla.APIError
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, "040758", apiErr.Code)
+	require.Equal(t, "The ScyllaDB version does not support the selected instance type", apiErr.Message)
 }
