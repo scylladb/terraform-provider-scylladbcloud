@@ -643,7 +643,6 @@ func TestUpdateNameFails(t *testing.T) {
 // state makes Terraform fail with "Provider produced inconsistent result".
 // The next refresh removes a DELETED cluster from the state.
 func TestUpdateClusterDeletedOutside(t *testing.T) {
-	t.Skip("xfail CLOUD-5778: fails until the fix")
 	t.Parallel()
 	renamed := standardConfig()
 	renamed["name"] = "renamed"
