@@ -146,20 +146,6 @@ func (m *Cloudmeta) ProviderByID(id int64) *CloudProvider {
 	return nil
 }
 
-func (m *Cloudmeta) DefaultVersion() *model.ScyllaVersion {
-	return m.VersionByID(m.ScyllaVersions.DefaultScyllaVersionID)
-}
-
-func (m *Cloudmeta) VersionByID(id int64) *model.ScyllaVersion {
-	for i := range m.ScyllaVersions.ScyllaVersions {
-		v := &m.ScyllaVersions.ScyllaVersions[i]
-		if v.ID == id {
-			return v
-		}
-	}
-	return nil
-}
-
 func (m *Cloudmeta) VersionByName(name string) *model.ScyllaVersion {
 	for i := range m.ScyllaVersions.ScyllaVersions {
 		v := &m.ScyllaVersions.ScyllaVersions[i]

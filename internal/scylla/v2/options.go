@@ -84,18 +84,6 @@ func WithGlobalCookieJar() func(*Client) {
 	}
 }
 
-func WithCookieJar() func(*Client) {
-	return func(c *Client) {
-		jar, err := cookiejar.New(&cookiejar.Options{
-			PublicSuffixList: publicsuffix.List,
-		})
-		if err != nil {
-			panic("unexpected error: " + err.Error())
-		}
-		c.client.Jar = jar
-	}
-}
-
 func WithBaseURL(s string) func(*Client) {
 	return func(c *Client) {
 		if s == "" {

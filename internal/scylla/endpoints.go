@@ -40,15 +40,6 @@ func (c *Client) ListScyllaVersions(ctx context.Context) (*model.ScyllaVersions,
 	return &result, nil
 }
 
-func (c *Client) ListCloudProviderInstances(ctx context.Context, providerID int64) ([]model.CloudProviderInstance, error) {
-	var result model.CloudProviderRegions
-	path := fmt.Sprintf("/deployment/cloud-provider/%d/regions", providerID)
-	if err := c.get(ctx, path, &result, "defaults", "true"); err != nil {
-		return nil, err
-	}
-	return result.Instances, nil
-}
-
 func (c *Client) ListCloudProviderInstancesPerRegion(ctx context.Context, providerID int64, regionID int64) ([]model.CloudProviderInstance, error) {
 	var result model.CloudProviderInstances
 	path := fmt.Sprintf("/deployment/cloud-provider/%d/region/%d", providerID, regionID)
@@ -378,18 +369,6 @@ func (c *Client) GetDataCenter(ctx context.Context, clusterID, dcID int64) (resu
 	path := fmt.Sprintf("/account/%d/cluster/%d/dc/%d", c.AccountID, clusterID, dcID)
 	err := c.get(ctx, path, &result)
 	return result, err
-}
-
-func (c *Client) ListClusterNodes(ctx context.Context, clusterID int64) ([]model.Node, error) {
-	var result model.Nodes
-
-	path := fmt.Sprintf("/account/%d/cluster/%d/nodes", c.AccountID, clusterID)
-
-	if err := c.get(ctx, path, &result, "enriched", "true"); err != nil {
-		return nil, err
-	}
-
-	return result.Nodes, nil
 }
 
 func (c *Client) ListClusterVPCPeerings(ctx context.Context, clusterID int64) ([]model.VPCPeering, error) {

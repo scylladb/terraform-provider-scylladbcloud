@@ -509,10 +509,6 @@ type ClusterDetails struct {
 	Cluster Cluster `json:"cluster"`
 }
 
-type Nodes struct {
-	Nodes []Node `json:"nodes"`
-}
-
 func NodesByStatus(n []Node, status string) (f []Node) {
 	for i := range n {
 		if strings.EqualFold(n[i].Status, status) {
