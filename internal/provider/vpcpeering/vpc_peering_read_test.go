@@ -36,17 +36,21 @@ func TestVPCPeeringReadClusterWithoutDatacenter(t *testing.T) {
 		// unreadable is what the API sends for a cluster it could not read.
 		unreadable = `{"error":{"code":"040023","message":"General Request Error","trace_id":"t1"}}`
 
-		errStateClusterWithoutDC = `cluster 42 of VPC peering "pcx-1" is listed without a datacenter, so the peering cannot be read: ` +
-			`try again when the cluster has an ACTIVE datacenter`
+		// The errors are the causes at the start of the error details.
+		errStateClusterWithoutDC = "cluster 42 of the peering has no ACTIVE datacenter, so the API cannot read it\n\n"
 		// errNoDC, errUnreadable and errBoth name what a search skipped.
-		errNoDC = `VPC peering "pcx-1" was not found, but the search skipped clusters that may list it ` +
-			`(without an ACTIVE datacenter: 42): check them, and try again when they can be read`
-		errUnreadable = `VPC peering "pcx-1" was not found, but the search skipped clusters that may list it ` +
-			`(entries the API could not read: 1): check them, and try again when they can be read`
-		errBoth = `VPC peering "pcx-1" was not found, but the search skipped clusters that may list it ` +
-			`(without an ACTIVE datacenter: 42; entries the API could not read: 1): check them, and try again when they can be read`
+		errNoDC = "the provider did not find the peering, but it cannot read clusters that can list it " +
+			"(without an ACTIVE datacenter: 42)\n\n"
+		errUnreadable = "the provider did not find the peering, but it cannot read clusters that can list it " +
+			"(entries the API could not read: 1)\n\n"
+		errBoth = "the provider did not find the peering, but it cannot read clusters that can list it " +
+			"(without an ACTIVE datacenter: 42; entries the API could not read: 1)\n\n"
+		errOther43 = "cluster 43 of the state does not list the peering, but cluster 44 lists it\n\n" +
+			"To manage the peering through cluster 44, remove it from the state and import it again."
+		errOther45 = "cluster 45 of the state does not list the peering, but cluster 44 lists it\n\n" +
+			"To manage the peering through cluster 44, remove it from the state and import it again."
 
-		// stateRm and checkImport are parts of the error details.
+		// stateRm and checkImport are parts of the actions.
 		stateRm     = "terraform state rm"
 		checkImport = "An import takes the first cluster that lists the peering."
 	)
@@ -132,14 +136,14 @@ func TestVPCPeeringReadClusterWithoutDatacenter(t *testing.T) {
 			name:           "refresh while the cluster of the state is gone and another cluster lists the peering",
 			stateClusterID: 43,
 			clusters:       []string{cluster44},
-			wantErr:        `VPC peering "pcx-1" is not listed by cluster 43 of the state but by cluster 44: to manage it through that cluster, remove it from the state and import it again`,
+			wantErr:        errOther43,
 			wantDetail:     checkImport,
 		},
 		{
 			name:           "refresh while the cluster of the state lists no peering and another cluster lists it",
 			stateClusterID: 45,
 			clusters:       []string{cluster45, cluster44},
-			wantErr:        `VPC peering "pcx-1" is not listed by cluster 45 of the state but by cluster 44: to manage it through that cluster, remove it from the state and import it again`,
+			wantErr:        errOther45,
 			wantDetail:     checkImport,
 		},
 		{
@@ -148,15 +152,15 @@ func TestVPCPeeringReadClusterWithoutDatacenter(t *testing.T) {
 			name:           "refresh while the cluster of the state is not listed, the API could not read a cluster and another cluster lists the peering",
 			stateClusterID: 43,
 			clusters:       []string{unreadable, cluster44},
-			wantErr: `VPC peering "pcx-1" is listed by cluster 44, but cluster 43 of the state is not listed, ` +
-				`and the API could not read 1 of the clusters of the account: try again later`,
+			wantErr: "cluster 44 lists the peering, but the list of clusters does not have cluster 43 of the state, " +
+				"and the API cannot read 1 of the clusters of the account\n\n",
 			wantDetail: stateRm,
 		},
 		{
 			name:           "refresh while the cluster of the state lists no peering, the API could not read a cluster and another cluster lists it",
 			stateClusterID: 45,
 			clusters:       []string{unreadable, cluster45, cluster44},
-			wantErr:        `VPC peering "pcx-1" is not listed by cluster 45 of the state but by cluster 44: to manage it through that cluster, remove it from the state and import it again`,
+			wantErr:        errOther45,
 			wantDetail:     checkImport,
 		},
 		{
@@ -240,9 +244,11 @@ func TestVPCPeeringReadClusterWithoutDatacenter(t *testing.T) {
 
 			if tt.wantErr != "" {
 				require.True(t, diags.HasError())
-				require.Equal(t, tt.wantErr, diags[0].Summary)
+				require.Equal(t, `Cannot read VPC peering "pcx-1"`, diags[0].Summary)
+				require.True(t, strings.HasPrefix(diags[0].Detail, tt.wantErr), "detail %q", diags[0].Detail)
 				if tt.wantDetail == "" {
-					require.Empty(t, diags[0].Detail)
+					// An import has no state to remove the peering from.
+					require.NotContains(t, diags[0].Detail, stateRm)
 				} else {
 					require.Contains(t, diags[0].Detail, tt.wantDetail)
 				}

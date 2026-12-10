@@ -65,7 +65,8 @@ func TestVPCPeeringDeleteWaits(t *testing.T) {
 				require.False(t, diags.HasError(), "%v", diags)
 			} else {
 				require.True(t, diags.HasError())
-				require.Contains(t, diags[0].Summary, tt.wantErr)
+				require.Equal(t, `Cannot delete VPC peering "pcx-1" of cluster 3`, diags[0].Summary)
+				require.Contains(t, diags[0].Detail, tt.wantErr)
 			}
 			require.Len(t, srv.CallsTo(http.MethodGet, requestPath), len(tt.polls))
 		})
@@ -89,10 +90,11 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 		// unreadable is what the API sends for a cluster it could not read.
 		unreadable = `{"error":{"code":"040023","message":"General Request Error","trace_id":"t1"}}`
 
-		errNoDC = `cluster 43 of VPC peering "pcx-1" was deleted, but the search skipped clusters that may list the peering ` +
-			`(without an ACTIVE datacenter: 42): check them, and try again when they can be read`
-		errUnreadable = `cluster 43 of VPC peering "pcx-1" was deleted, but the search skipped clusters that may list the peering ` +
-			`(entries the API could not read: 1): check them, and try again when they can be read`
+		// The errors are the causes at the start of the error details.
+		errNoDC = "cluster 43 of the peering is deleted, but the provider cannot read clusters that can list the peering " +
+			"(without an ACTIVE datacenter: 42)\n\n"
+		errUnreadable = "cluster 43 of the peering is deleted, but the provider cannot read clusters that can list the peering " +
+			"(entries the API could not read: 1)\n\n"
 	)
 
 	tests := []struct {
@@ -112,7 +114,7 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 		{
 			name:      "the delete fails",
 			deleteErr: "041130",
-			wantErr:   "error deleting vpc peering",
+			wantErr:   "API error 041130: ",
 		},
 		{
 			name:      "cluster deleted and no cluster lists the peering",
@@ -125,8 +127,8 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 			deleteErr: "040001",
 			clusters:  []string{cluster45, cluster44},
 			wantList:  true,
-			wantErr: `cluster 43 of VPC peering "pcx-1" was deleted, but cluster 44 still lists the peering: ` +
-				`to delete it through that cluster, remove it from the state, import it again and destroy it`,
+			wantErr: "cluster 43 of the peering is deleted, but cluster 44 still lists the peering\n\n" +
+				"To delete the peering through cluster 44, remove it from the state, import it again and destroy it.",
 			wantDetail: "An import takes the first cluster that lists the peering.",
 		},
 		{
@@ -221,12 +223,9 @@ func TestVPCPeeringDeleteDeletedCluster(t *testing.T) {
 			}
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
-			if tt.wantDetail == "" {
-				require.Empty(t, diags[0].Detail)
-			} else {
-				require.Contains(t, diags[0].Detail, tt.wantDetail)
-			}
+			require.Equal(t, `Cannot delete VPC peering "pcx-1" of cluster 43`, diags[0].Summary)
+			require.True(t, strings.HasPrefix(diags[0].Detail, tt.wantErr), "detail %q", diags[0].Detail)
+			require.Contains(t, diags[0].Detail, tt.wantDetail)
 		})
 	}
 }

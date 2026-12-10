@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -121,7 +122,7 @@ func TestResourceVPCPeeringCreate(t *testing.T) {
 			name:    "AWS requires CIDR blocks",
 			cloud:   testCloudAWS,
 			region:  "us-east-1",
-			wantErr: `"peer_cidr_blocks" is required for "AWS" cloud`,
+			wantErr: `"peer_cidr_blocks" is required for "AWS" cloud` + "\n\n" + diagerr.Configure,
 		},
 		{
 			name:     "GCP sends no region",
@@ -158,10 +159,11 @@ func TestResourceVPCPeeringCreate(t *testing.T) {
 			wantSent: map[string]any{"cidrBlock": "10.128.0.0/20"},
 		},
 		{
-			name:    "GCP region without a default CIDR block needs explicit CIDR blocks",
-			cloud:   testCloudGCP,
-			region:  "nowhere-west1",
-			wantErr: `"peer_cidr_blocks" is required: the provider has no default CIDR block for "nowhere-west1"`,
+			name:   "GCP region without a default CIDR block needs explicit CIDR blocks",
+			cloud:  testCloudGCP,
+			region: "nowhere-west1",
+			wantErr: `"peer_cidr_blocks" is required: the provider has no default CIDR block for "nowhere-west1"` +
+				"\n\n" + diagerr.Configure,
 		},
 		{
 			name:       "unknown datacenter",
@@ -169,7 +171,7 @@ func TestResourceVPCPeeringCreate(t *testing.T) {
 			datacenter: "DC2",
 			region:     "us-east-1",
 			cidrs:      []any{"192.168.0.0/16"},
-			wantErr:    `unable to find "DC2" datacenter`,
+			wantErr:    "the cluster has no datacenter \"DC2\"\n\n" + `Set "datacenter" to the name of a datacenter of the cluster.`,
 		},
 	}
 
@@ -213,7 +215,8 @@ func TestResourceVPCPeeringCreate(t *testing.T) {
 
 			if tt.wantErr != "" {
 				require.True(t, diags.HasError())
-				require.Equal(t, tt.wantErr, diags[0].Summary)
+				require.Equal(t, "Cannot create a VPC peering for cluster 42", diags[0].Summary)
+				require.Equal(t, tt.wantErr, diags[0].Detail)
 				require.Nil(t, sent, "nothing should be created")
 				return
 			}
@@ -250,7 +253,7 @@ func TestResourceVPCPeeringCreateAPIError(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `{"data":{"dataCenters":[{"id":5,"Name":"DC1","CloudProviderID":%d}]}}`, testCloudAWS)
 		case "POST /account/7/cluster/42/network/vpc/peer":
 			posts.Add(1)
-			_, _ = w.Write([]byte(`{"error":"UNKNOWN_ERROR"}`))
+			_, _ = w.Write([]byte(`{"error":"041103"}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -269,7 +272,8 @@ func TestResourceVPCPeeringCreateAPIError(t *testing.T) {
 	diags := resourceVPCPeeringCreate(context.Background(), d, newTestClient(t, srv))
 
 	require.True(t, diags.HasError())
-	require.Contains(t, diags[0].Summary, "error creating vpc peering")
+	require.Equal(t, "Cannot create a VPC peering for cluster 42", diags[0].Summary)
+	require.Contains(t, diags[0].Detail, "API error 041103: ")
 	require.Empty(t, d.Id())
 	require.Equal(t, int32(1), posts.Load())
 }
@@ -999,13 +1003,13 @@ func TestResourceVPCPeeringRefreshSharedPeering(t *testing.T) {
 			// use it, and so does the peering.
 			name:     "cluster of the state gone while another cluster lists the peering",
 			clusters: `{"id":42,"dcCount":1}`,
-			wantErr:  `VPC peering "pcx-1" is not listed by cluster 43 of the state but by cluster 42: to manage it through that cluster, remove it from the state and import it again`,
+			wantErr:  "cluster 43 of the state does not list the peering, but cluster 42 lists it",
 		},
 		{
 			name:         "cluster of the state without the peering while another cluster lists it",
 			clusters:     `{"id":44,"dcCount":1},{"id":42,"dcCount":1}`,
 			stateCluster: 44,
-			wantErr:      `VPC peering "pcx-1" is not listed by cluster 44 of the state but by cluster 42: to manage it through that cluster, remove it from the state and import it again`,
+			wantErr:      "cluster 44 of the state does not list the peering, but cluster 42 lists it",
 		},
 		{
 			name:     "cluster of the state gone and no cluster lists the peering",
@@ -1031,7 +1035,8 @@ func TestResourceVPCPeeringRefreshSharedPeering(t *testing.T) {
 			// On an error, Terraform keeps the state it had.
 			if tt.wantErr != "" {
 				require.Len(t, resp.Diagnostics, 1)
-				require.Equal(t, tt.wantErr, resp.Diagnostics[0].Summary)
+				require.Equal(t, `Cannot read VPC peering "pcx-1"`, resp.Diagnostics[0].Summary)
+				require.Contains(t, resp.Diagnostics[0].Detail, tt.wantErr)
 				return
 			}
 			require.Empty(t, resp.Diagnostics)
