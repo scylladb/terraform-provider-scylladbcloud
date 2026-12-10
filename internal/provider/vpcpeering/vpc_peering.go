@@ -626,11 +626,18 @@ func resourceVPCPeeringImport(ctx context.Context, d *schema.ResourceData, meta 
 	return []*schema.ResourceData{d}, nil
 }
 
+// resourceVPCPeeringUpgradeV0 moves the CIDR blocks of peer_cidr_block to
+// peer_cidr_blocks. A state of provider 1.4 can have both: then the read set
+// peer_cidr_block to the first block only, and peer_cidr_blocks has all.
 func resourceVPCPeeringUpgradeV0(ctx context.Context, rawState map[string]interface{}, meta interface{}) (map[string]interface{}, error) {
-	if cidr, ok := rawState["peer_cidr_block"].(string); ok {
-		rawState["peer_cidr_blocks"] = split(cidr, ",")
-		delete(rawState, "peer_cidr_block")
+	cidr, ok := rawState["peer_cidr_block"].(string)
+	if !ok {
+		return rawState, nil
 	}
+	if blocks, _ := rawState["peer_cidr_blocks"].([]any); len(blocks) == 0 {
+		rawState["peer_cidr_blocks"] = split(cidr, ",")
+	}
+	delete(rawState, "peer_cidr_block")
 
 	return rawState, nil
 }

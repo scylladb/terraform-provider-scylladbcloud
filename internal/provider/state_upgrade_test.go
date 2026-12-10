@@ -133,6 +133,21 @@ func TestStateUpgrade(t *testing.T) {
 				"peer_cidr_blocks.1": "10.2.0.0/16",
 			},
 		},
+		{
+			// The read of 1.4 sets peer_cidr_block to the first block.
+			name:     "peering v0 with two blocks from provider 1.4",
+			resource: "scylladbcloud_vpc_peering",
+			version:  0,
+			state: peeringV0State(map[string]any{
+				"peer_cidr_block":  "10.1.0.0/16",
+				"peer_cidr_blocks": []any{"10.1.0.0/16", "10.2.0.0/16"},
+			}),
+			want: map[string]string{
+				"peer_cidr_blocks.#": "2",
+				"peer_cidr_blocks.0": "10.1.0.0/16",
+				"peer_cidr_blocks.1": "10.2.0.0/16",
+			},
+		},
 	}
 
 	for _, tt := range tests {
