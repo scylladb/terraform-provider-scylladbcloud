@@ -67,6 +67,14 @@ resource "aws_route_table" "app" {
 }
 ```
 
+ScyllaDB Cloud adds tags to the AWS peering connection. If the peer VPC is in the same AWS account as the cluster (for example, a BYOA cluster in your AWS account), the AWS provider sees these tags and removes them at the next apply. ScyllaDB Cloud adds them again when the cluster changes, for example at scale out, so the tags keep changing. To keep them, add this block to `aws_vpc_peering_connection_accepter`:
+
+```terraform
+lifecycle {
+	ignore_changes = [tags]
+}
+```
+
 ## Example Usage for GCP
 
 ```terraform
