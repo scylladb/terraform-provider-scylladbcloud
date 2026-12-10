@@ -1,0 +1,11 @@
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a change of `data`, which the apply did not send to the connection
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a `data` change on every plan for data that the API does not keep
+```
+
+```release-note:enhancement
+resource/scylladbcloud_cluster_connection: Support an update of a FAILED connection, which makes it again
+```
