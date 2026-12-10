@@ -1,0 +1,11 @@
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a change of `data`, which now updates the connection in place
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix a false `data` change in every plan for an AWS VPC peering without `customervpcregion`
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Fix the apply on a `FAILED` connection, which now creates the connection again
+```
