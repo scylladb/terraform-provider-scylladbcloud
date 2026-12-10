@@ -374,6 +374,14 @@ func TestConnectionWritesAreNotSentAgain(t *testing.T) {
 			},
 		},
 		{
+			"recreate", http.MethodPut, base + "/12",
+			scyllatest.Response{Data: map[string]any{"id": 94}},
+			func(ctx context.Context, c *scylla.Client) error {
+				_, err := c.RecreateConnection(ctx, 3, 12, &model.ClusterConnectionRecreateRequest{Name: "tgw"})
+				return err
+			},
+		},
+		{
 			"delete", http.MethodDelete, base + "/12",
 			scyllatest.Response{Data: map[string]any{"id": 93}},
 			func(ctx context.Context, c *scylla.Client) error {
