@@ -2,12 +2,14 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/allowlistrule"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cluster"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/connection"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cqlauth"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/serverless"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/stack"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/vpcpeering"
@@ -130,7 +132,7 @@ func configure(ctx context.Context, p *schema.Provider, d *schema.ResourceData) 
 	// generated one.
 	trace, err := v2scylla.TraceOrNew(d.Get("trace").(string))
 	if err != nil {
-		return nil, diag.Errorf("could not generate trace id: %s", err)
+		return nil, diagerr.Errorf(fmt.Errorf("cannot make a trace ID: %w", err), "Cannot configure the provider")
 	}
 
 	tflog.Info(ctx, "using external trace id for ScyllaDB Cloud API calls", map[string]any{
@@ -139,7 +141,7 @@ func configure(ctx context.Context, p *schema.Provider, d *schema.ResourceData) 
 
 	c, err := scylla.NewClient(endpoint, token, scylla.UserAgent(p.TerraformVersion), trace, metadata)
 	if err != nil {
-		return nil, diag.Errorf("could not create new Scylla client: %s", err)
+		return nil, diagerr.Errorf(err, "Cannot connect to the ScyllaDB Cloud API at %s", endpoint)
 	}
 
 	return c, nil
