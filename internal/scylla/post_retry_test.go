@@ -73,32 +73,38 @@ func TestCreateClusterRetry(t *testing.T) {
 	}
 }
 
-// No POST is sent again after an answer that shows the API may have run it,
-// also when the client retries other requests.
-func TestPostIsNotSentAgain(t *testing.T) {
+// No write that creates something or queues a cluster request is sent again
+// after an answer that shows the API may have run it, also when the client
+// retries other requests.
+func TestWriteIsNotSentAgain(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name string
-		path string
-		call func(context.Context, *scylla.Client) error
+		name   string
+		method string
+		path   string
+		call   func(context.Context, *scylla.Client) error
 	}{
-		{"DeleteCluster", "/account/1/cluster/3/delete", func(ctx context.Context, c *scylla.Client) error {
+		{"DeleteCluster", http.MethodPost, "/account/1/cluster/3/delete", func(ctx context.Context, c *scylla.Client) error {
 			_, err := c.DeleteCluster(ctx, 3, "test", 0)
 			return err
 		}},
-		{"ResizeCluster", "/account/1/cluster/3/resize", func(ctx context.Context, c *scylla.Client) error {
+		{"ResizeCluster", http.MethodPost, "/account/1/cluster/3/resize", func(ctx context.Context, c *scylla.Client) error {
 			_, err := c.ResizeCluster(ctx, 3, 4, 5, 6)
 			return err
 		}},
-		{"CreateAllowlistRule", "/account/1/cluster/3/network/firewall/allowed", func(ctx context.Context, c *scylla.Client) error {
+		{"RenameCluster", http.MethodPatch, "/account/1/cluster/3/name", func(ctx context.Context, c *scylla.Client) error {
+			_, err := c.RenameCluster(ctx, 3, "renamed")
+			return err
+		}},
+		{"CreateAllowlistRule", http.MethodPost, "/account/1/cluster/3/network/firewall/allowed", func(ctx context.Context, c *scylla.Client) error {
 			_, err := c.CreateAllowlistRule(ctx, 3, "192.0.2.1/32")
 			return err
 		}},
-		{"CreateClusterVPCPeering", "/account/1/cluster/3/network/vpc/peer", func(ctx context.Context, c *scylla.Client) error {
+		{"CreateClusterVPCPeering", http.MethodPost, "/account/1/cluster/3/network/vpc/peer", func(ctx context.Context, c *scylla.Client) error {
 			_, err := c.CreateClusterVPCPeering(ctx, 3, &model.VPCPeeringRequest{})
 			return err
 		}},
-		{"CreateClusterConnection", "/account/1/cluster/3/network/vpc/connection", func(ctx context.Context, c *scylla.Client) error {
+		{"CreateClusterConnection", http.MethodPost, "/account/1/cluster/3/network/vpc/connection", func(ctx context.Context, c *scylla.Client) error {
 			_, err := c.CreateClusterConnection(ctx, 3, &model.ClusterConnectionCreateRequest{})
 			return err
 		}},
@@ -106,7 +112,7 @@ func TestPostIsNotSentAgain(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			srv := scyllatest.New(t)
-			srv.Handle(http.MethodPost, tt.path, func(*http.Request, []byte) scyllatest.Response {
+			srv.Handle(tt.method, tt.path, func(*http.Request, []byte) scyllatest.Response {
 				return scyllatest.Response{Status: http.StatusGatewayTimeout}
 			})
 
@@ -118,7 +124,7 @@ func TestPostIsNotSentAgain(t *testing.T) {
 			err := tt.call(context.Background(), c)
 
 			require.Error(t, err)
-			require.Len(t, srv.CallsTo(http.MethodPost, tt.path), 1)
+			require.Len(t, srv.CallsTo(tt.method, tt.path), 1)
 		})
 	}
 }

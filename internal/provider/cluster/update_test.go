@@ -68,11 +68,12 @@ func clusterFixture(name string, cl *model.Cluster, config map[string]any) provi
 	}
 }
 
-// serveChanges answers a resize, a scaling update and a delete of cluster 3,
-// and completes the delete.
+// serveChanges answers a rename, a resize, a scaling update and a delete of
+// cluster 3, and completes the delete.
 // The check compares only the requests, so the cluster does not change.
 func serveChanges(srv *scyllatest.Server) {
 	queued := model.ClusterRequest{ID: 21, Status: "QUEUED"}
+	srv.Reply(http.MethodPatch, clusterPath+"/name", queued)
 	srv.Reply(http.MethodPost, clusterPath+"/resize", queued)
 	srv.Reply(http.MethodPut, clusterPath+"/dc/30/scaling", queued)
 	// A second instance family, so that instance_families can change.

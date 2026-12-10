@@ -767,10 +767,10 @@ func ResourceCluster() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"name": {
-				Description: "The name of the cluster.",
-				Required:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
+				Description: "The name of the cluster. A change renames the cluster in place. " +
+					"The cluster must be `ACTIVE` for a rename.",
+				Required: true,
+				Type:     schema.TypeString,
 			},
 			"region": {
 				Description: "The cloud region to deploy the cluster in (e.g. us-east-1).",
@@ -1491,9 +1491,11 @@ func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta int
 
 // clusterUpdateStep sends a change of fields to the API. The SDK stores the
 // planned values of a failed update. The next read sets most fields from the
-// API, but it keeps some from the state, such as min_nodes. If apply fails
-// before the cloud changes, apply must set such a field back to its old value.
-// The update does this only for the fields of the steps that did not run.
+// API, but it keeps some from the state, such as min_nodes. Delete and a plan
+// with -refresh=false also use the state, and delete sends the name. If apply
+// fails before the cloud changes, apply must set such a field, and name, back
+// to its old value. The update does this only for the fields of the steps
+// that did not run.
 type clusterUpdateStep struct {
 	fields []string
 	apply  func(ctx context.Context, d *schema.ResourceData, c *scylla.Client) diag.Diagnostics
@@ -1503,6 +1505,7 @@ type clusterUpdateStep struct {
 // update applies them. A step that sends a cluster request waits for its end,
 // because the API refuses a cluster request while another one is in progress.
 var clusterUpdateSteps = []clusterUpdateStep{
+	{fields: []string{"name"}, apply: updateName},
 	{fields: []string{"min_nodes"}, apply: updateMinNodes},
 	{fields: []string{"scaling"}, apply: updateScaling},
 }
@@ -1542,6 +1545,49 @@ func replicationFactorUnknownWarning(d *schema.ResourceData) diag.Diagnostics {
 			"configured value with the cluster. Run terraform refresh or a plan without " +
 			"-refresh=false. If the value of the cluster is different, that plan replaces the cluster.",
 	}}
+}
+
+// updateName renames the cluster. The API refuses to rename a cluster that is
+// not ACTIVE.
+//
+// When the API surely did not rename the cluster, for example because the name
+// is already used, the state keeps the old name. When the API may have
+// accepted the rename, for example after a general error, a 5xx answer or a
+// failed wait for the request, the rename can still complete, so
+// the state gets the new name, as for a resize. The next refresh reads the
+// real name.
+func updateName(ctx context.Context, d *schema.ResourceData, c *scylla.Client) diag.Diagnostics {
+	oldName, newName := d.GetChange("name")
+	keepName := func(diags diag.Diagnostics) diag.Diagnostics {
+		return append(diags, diag.FromErr(schemautils.Set(d, "name", oldName))...)
+	}
+
+	clusterID, diags := parseClusterID(d)
+	if diags != nil {
+		return keepName(diags)
+	}
+
+	r, err := c.RenameCluster(ctx, clusterID, newName.(string))
+	if err != nil {
+		if scylla.IsClusterDeletedErr(err) {
+			d.SetId("")
+			return nil
+		}
+		failed := diag.Errorf("failed to rename cluster %d to %q: %s", clusterID, newName, err)
+		if scylla.MayHaveRun(err) && !scylla.IsRenameRefusedErr(err) {
+			return failed
+		}
+		return keepName(failed)
+	}
+
+	end, err := c.WaitClusterRequestEnd(ctx, r.ID)
+	if err != nil {
+		return diag.Errorf("failed waiting for the rename request %d of cluster %d: %s", r.ID, clusterID, err)
+	}
+	if err := end.Err(); err != nil {
+		return keepName(diag.Errorf("failed to rename cluster %d to %q: %s", clusterID, newName, err))
+	}
+	return nil
 }
 
 func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *scylla.Client) diag.Diagnostics {

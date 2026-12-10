@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,21 @@ func IsClusterConnectionDeletedErr(err error) bool {
 		return true
 	}
 	return false
+}
+
+// renameRefusedCodes are the errors of a cluster rename that the API sends
+// before it queues the rename request: invalid request format, cluster not
+// ACTIVE, invalid name format and name already used. The API answers them
+// with HTTP 200, so MayHaveRun cannot tell them from other errors. The list
+// does not have 044002 (general error), because the API also sends it when
+// it fails after it queued the request.
+var renameRefusedCodes = []string{"044001", "044003", "044004", "044005"}
+
+// IsRenameRefusedErr reports whether the API refused a cluster rename and
+// queued no request.
+func IsRenameRefusedErr(err error) bool {
+	e := new(APIError)
+	return errors.As(err, &e) && slices.Contains(renameRefusedCodes, e.Code)
 }
 
 func IsDeletedErr(err error) bool {

@@ -538,6 +538,158 @@ func TestUpdateScaling(t *testing.T) {
 	require.Equal(t, "0.7", state.Attributes["scaling.0.storage_policy.0.target_utilization"])
 }
 
+// A rename must never replace the cluster: the replacement deletes the data.
+func TestUpdateNameRenames(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	renamed := scyllatest.Cluster(3)
+	renamed.ClusterName = "renamed"
+	srv.Handle(http.MethodPatch, clusterPath+"/name", func(*http.Request, []byte) scyllatest.Response {
+		srv.ServeCluster(renamed)
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 23, Status: "QUEUED"}}
+	})
+	srv.ServeRequest(23, 3, "COMPLETED")
+
+	config := standardConfig()
+	config["name"] = "renamed"
+	diff, err := providertest.Plan(t, ResourceCluster(), c, state, config)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew(), "a rename must not replace the cluster")
+	require.Equal(t, "cluster-3", diff.Attributes["name"].Old)
+	require.Equal(t, "renamed", diff.Attributes["name"].New)
+
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	renames := srv.CallsTo(http.MethodPatch, clusterPath+"/name")
+	require.Len(t, renames, 1)
+	require.JSONEq(t, `{"name":"renamed"}`, string(renames[0].Body))
+	require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/delete"))
+	require.Equal(t, "renamed", state.Attributes["name"])
+}
+
+// Delete sends the name from the state. So when the API surely did not rename
+// the cluster, the state keeps the old name. When the API may have accepted
+// the rename, the rename can still complete, so the state gets the new name.
+func TestUpdateNameFails(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// serve answers the rename and the poll of its request 23.
+		serve    func(*scyllatest.Server)
+		wantErr  string
+		wantName string
+	}{
+		{
+			name: "the API refuses the rename",
+			serve: func(srv *scyllatest.Server) {
+				srv.Error(http.MethodPatch, clusterPath+"/name", "044005") // Cluster name is already used
+			},
+			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantName: "cluster-3",
+		},
+		{
+			name: "a general error can come after the API queued the rename",
+			serve: func(srv *scyllatest.Server) {
+				srv.Error(http.MethodPatch, clusterPath+"/name", "044002")
+			},
+			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantName: "renamed",
+		},
+		{
+			name: "the rename request fails",
+			serve: func(srv *scyllatest.Server) {
+				srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
+				srv.ServeRequest(23, 3, "FAILED")
+			},
+			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantName: "cluster-3",
+		},
+		{
+			name: "the wait for the rename request fails",
+			serve: func(srv *scyllatest.Server) {
+				srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
+				srv.Error(http.MethodGet, "/account/1/cluster/request/23", "041190") // General error getting cluster requests
+			},
+			wantErr:  "failed waiting for the rename request 23 of cluster 3",
+			wantName: "renamed",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			state := importCluster(t, srv, c, scyllatest.Cluster(3))
+			tt.serve(srv)
+
+			config := standardConfig()
+			config["name"] = "renamed"
+			state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+			require.True(t, diags.HasError())
+			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Len(t, srv.CallsTo(http.MethodPatch, clusterPath+"/name"), 1)
+			require.Equal(t, tt.wantName, state.Attributes["name"])
+		})
+	}
+}
+
+// One apply sends each changed field, in the order of clusterUpdateSteps.
+func TestUpdateNameAndMinNodes(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
+	srv.ServeRequest(23, 3, "COMPLETED")
+	srv.Reply(http.MethodPost, clusterPath+"/resize", model.ClusterRequest{ID: 21, Status: "QUEUED"})
+	changed := scyllatest.Cluster(3)
+	changed.ClusterName = "renamed"
+	changed.Nodes = scyllatest.Nodes(3, 6)
+	srv.Handle(http.MethodGet, "/account/1/cluster/request/21", func(*http.Request, []byte) scyllatest.Response {
+		srv.ServeCluster(changed)
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 21, ClusterID: 3, Status: "COMPLETED"}}
+	})
+
+	config := standardConfig()
+	config["name"] = "renamed"
+	config["min_nodes"] = 6
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	var writes []string
+	for _, call := range srv.Calls() {
+		if call.Method != http.MethodGet {
+			writes = append(writes, call.Method+" "+call.Path)
+		}
+	}
+	require.Equal(t, []string{"PATCH " + clusterPath + "/name", "POST " + clusterPath + "/resize"}, writes)
+	require.Equal(t, "renamed", state.Attributes["name"])
+	require.Equal(t, "6", state.Attributes["min_nodes"])
+}
+
+// When the rename fails, the update does not resize, and the state keeps the
+// old min_nodes, so that the next plan sends the resize.
+func TestUpdateNameFailsBeforeMinNodes(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	state := importCluster(t, srv, c, scyllatest.Cluster(3))
+	srv.Error(http.MethodPatch, clusterPath+"/name", "044005") // Cluster name is already used
+
+	config := standardConfig()
+	config["name"] = "renamed"
+	config["min_nodes"] = 6
+	state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
+
+	require.True(t, diags.HasError())
+	require.Empty(t, srv.CallsTo(http.MethodPost, clusterPath+"/resize"))
+	require.Equal(t, "cluster-3", state.Attributes["name"])
+	require.Equal(t, "3", state.Attributes["min_nodes"])
+}
+
 func TestDeleteCluster(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
