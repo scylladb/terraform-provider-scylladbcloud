@@ -111,6 +111,14 @@ checks each rule before asking for review. The reviewer checks them again.
     commit the result. CI fails when `docs/` does not match.
 13. **Every user-visible change has a changelog entry.** See
     [Changelog](#changelog).
+14. **Every new error says what the user can do.** Make the error with
+    `diagerr` from `internal/provider/diagerr`. The summary tells what
+    failed and gives the resource ID. The detail gives the cause, such as
+    the API error code and message, and then the action. Do not show
+    internal data, such as a Go struct, a request URL or a request body.
+    Wrap a cause that the configuration can correct in `diagerr.Config`.
+    An error of a plan check names the argument and its value, and tells
+    the rule that the value breaks.
 
 ## Changelog
 
