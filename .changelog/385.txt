@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_cluster: Fix the error of an update when the cluster was deleted outside Terraform
+```
