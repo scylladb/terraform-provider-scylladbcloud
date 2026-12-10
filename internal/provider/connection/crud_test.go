@@ -155,13 +155,14 @@ func TestCreateConnectionErrors(t *testing.T) {
 		{
 			name:       "unknown datacenter",
 			datacenter: "GCP_US_CENTRAL_1",
-			wantErr:    `unable to find "GCP_US_CENTRAL_1" datacenter`,
+			wantErr: "the cluster has no datacenter \"GCP_US_CENTRAL_1\"\n\n" +
+				`Set "datacenter" to the name of a datacenter of the cluster.`,
 		},
 		{
 			name:       "API rejects the create",
 			datacenter: "AWS_US_EAST_1",
-			createErr:  "UNKNOWN_ERROR",
-			wantErr:    "error creating cluster connection",
+			createErr:  "080022",
+			wantErr:    "API error 080022: Connection type is not enabled\n\n",
 			wantPosts:  1,
 		},
 	} {
@@ -185,7 +186,8 @@ func TestCreateConnectionErrors(t *testing.T) {
 			diags := r.CreateContext(context.Background(), d, c)
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cannot create a cluster connection for cluster 3", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 			require.Len(t, srv.CallsTo(http.MethodPost, connectionsPath), tt.wantPosts)
 		})
 	}
@@ -202,13 +204,13 @@ func TestCreateConnectionReadError(t *testing.T) {
 	}{
 		{
 			name:    "first read fails",
-			reads:   []scyllatest.Response{{Error: "UNKNOWN_ERROR"}},
-			wantErr: `error waiting for cluster connection to become "ACTIVE"`,
+			reads:   []scyllatest.Response{{Error: "082003"}},
+			wantErr: "the connection did not get the status ACTIVE: API error 082003",
 		},
 		{
 			name:    "read after the wait fails",
-			reads:   []scyllatest.Response{{Data: testConnection("ACTIVE")}, {Error: "UNKNOWN_ERROR"}},
-			wantErr: "error reading cluster connection 9",
+			reads:   []scyllatest.Response{{Data: testConnection("ACTIVE")}, {Error: "082003"}},
+			wantErr: "API error 082003: General error getting cluster connection",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,7 +225,8 @@ func TestCreateConnectionReadError(t *testing.T) {
 			require.NotNil(t, state)
 			require.Equal(t, "9", state.ID)
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cluster connection 9 of cluster 3 is not ready", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 		})
 	}
 }
@@ -327,7 +330,7 @@ func TestImportConnectionClusterError(t *testing.T) {
 
 	_, err := importConnection(t.Context(), c)
 
-	require.ErrorContains(t, err, "error reading cluster 3")
+	require.ErrorContains(t, err, "cannot read cluster 3: API error")
 }
 
 func TestReadConnectionGone(t *testing.T) {
@@ -432,10 +435,10 @@ func TestReadConnectionAPIError(t *testing.T) {
 		serve   func(*scyllatest.Server)
 		wantErr string
 	}{
-		{name: "cluster", wantErr: "error reading cluster 3", serve: func(srv *scyllatest.Server) {
-			srv.Error(http.MethodGet, "/account/1/cluster/3", "UNKNOWN_ERROR")
+		{name: "cluster", wantErr: "cannot read cluster 3: API error 040003", serve: func(srv *scyllatest.Server) {
+			srv.Error(http.MethodGet, "/account/1/cluster/3", "040003")
 		}},
-		{name: "connection", wantErr: "error reading cluster connection 9", serve: func(srv *scyllatest.Server) {
+		{name: "connection", wantErr: "API error 082003: General error getting cluster connection", serve: func(srv *scyllatest.Server) {
 			srv.ServeCluster(scyllatest.Cluster(3))
 			srv.Error(http.MethodGet, connectionPath, "082003")
 		}},
@@ -449,7 +452,8 @@ func TestReadConnectionAPIError(t *testing.T) {
 				providertest.State("9", map[string]string{"cluster_id": "3"}))
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cannot read cluster connection 9", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 		})
 	}
 }
@@ -478,14 +482,15 @@ func TestUpdateConnectionAPIError(t *testing.T) {
 	srv := scyllatest.New(t)
 	c := srv.MetaClient(t)
 	state := readConnection(t, srv, c)
-	srv.Error(http.MethodPatch, connectionPath, "UNKNOWN_ERROR")
+	srv.Error(http.MethodPatch, connectionPath, "085015")
 
 	config := connectionConfig()
 	config["status"] = "INACTIVE"
 	_, diags := providertest.Apply(t, ResourceClusterConnection(), c, state, config)
 
 	require.True(t, diags.HasError())
-	require.Contains(t, diags[0].Summary, "error updating cluster connection")
+	require.Equal(t, "Cannot update cluster connection 9 of cluster 3", diags[0].Summary)
+	require.Contains(t, diags[0].Detail, "API error 085015: General error updating cluster connection")
 	require.Len(t, srv.CallsTo(http.MethodPatch, connectionPath), 1)
 }
 
@@ -503,7 +508,7 @@ func TestDeleteConnection(t *testing.T) {
 			polls: []scyllatest.Response{{Data: testConnection("DELETING")}, {Error: "083002"}},
 		},
 		{name: "already deleted", reply: scyllatest.Response{Error: "083002"}},
-		{name: "API error", reply: scyllatest.Response{Error: "UNKNOWN_ERROR"}, wantErr: "error deleting cluster connection"},
+		{name: "API error", reply: scyllatest.Response{Error: "083003"}, wantErr: "API error 083003: General error deleting cluster connection"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -523,7 +528,8 @@ func TestDeleteConnection(t *testing.T) {
 				return
 			}
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cannot delete cluster connection 9 of cluster 3", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 		})
 	}
 }

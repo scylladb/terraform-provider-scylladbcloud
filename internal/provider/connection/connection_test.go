@@ -97,10 +97,10 @@ func TestFindConnectionWithoutClusterID(t *testing.T) {
 		// unreadable is what the API sends for a cluster it could not read.
 		unreadable = `{"error":{"code":"040023","message":"General Request Error","trace_id":"t1"}},`
 
-		errNoDC = "cluster connection 77 was not found, but the search skipped clusters that may have it " +
-			"(without an ACTIVE datacenter: 42): check them, and try again when they can be read"
-		errUnreadable = "cluster connection 77 was not found, but the search skipped clusters that may have it " +
-			"(entries the API could not read: 1): check them, and try again when they can be read"
+		errNoDC = "the provider did not find the connection, but it cannot read clusters that can have it " +
+			"(without an ACTIVE datacenter: 42)"
+		errUnreadable = "the provider did not find the connection, but it cannot read clusters that can have it " +
+			"(entries the API could not read: 1)"
 	)
 
 	tests := []struct {
@@ -123,7 +123,7 @@ func TestFindConnectionWithoutClusterID(t *testing.T) {
 		{
 			name:         "the lookup fails",
 			lookupStatus: http.StatusInternalServerError,
-			wantErr:      "error reading cluster connection 77",
+			wantErr:      "cannot read the connection in cluster 43: API error 040023",
 		},
 		{
 			name:         "no cluster has the connection",
