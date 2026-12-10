@@ -3,7 +3,6 @@ package cluster
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -388,10 +387,6 @@ func updateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *sc
 
 	request, err := scyllaClient.UpdateDcScalingPolicy(ctx, cluster.ID, cluster.Datacenter.ID, desiredScaling)
 	if err != nil {
-		var apiErr *scylla.APIError
-		if errors.As(err, &apiErr) && apiErr.Code == "041008" {
-			return diag.Errorf("X-Cloud clusters do not support manual resizing. Use the scaling block to adjust capacity policies.")
-		}
 		return diag.Errorf("failed to update cluster scaling: %s", err)
 	}
 
