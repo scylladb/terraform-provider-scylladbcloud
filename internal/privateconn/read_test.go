@@ -1,10 +1,8 @@
 package privateconn_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -75,11 +73,7 @@ func TestReadStopsWhenContextEnds(t *testing.T) {
 	srv := scyllatest.New(t)
 	srv.Sequence(http.MethodGet, connPath, apiError("UNKNOWN_ERROR"))
 	c := srv.Client(t)
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(1, cancel))
+	ctx := deadlineAfter(t, c, 1)
 
 	conn, err := privateconn.Read(ctx, c, plKind, 3, 12)
 

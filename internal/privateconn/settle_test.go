@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/privateconn"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 )
@@ -26,17 +27,11 @@ func reqAnswer(status string) scyllatest.Response {
 
 // connAnswer is a hand-made connection answer with wire keys.
 func connAnswer(status string) scyllatest.Response {
-	return scyllatest.Response{Data: map[string]any{
-		"id":     12,
-		"name":   "pl",
-		"type":   "AWS_PRIVATE_LINK",
-		"status": status,
-		"data":   map[string]any{"allowedPrincipals": []string{"arn:aws:iam::123456789012:root"}},
-	}}
+	return updConn(status, "pl", "", principalA)
 }
 
 func apiError(code string) scyllatest.Response {
-	return scyllatest.Response{Status: http.StatusOK, Error: code}
+	return scyllatest.Response{Error: code}
 }
 
 // pollStep is what the API answers to one poll: the request, then the
@@ -66,6 +61,27 @@ func cancelAfter(n int32, cancel context.CancelFunc) context.CancelFunc {
 			cancel()
 		}
 	}
+}
+
+// deadlineAfter returns a context that ends after the n-th answer of the API
+// to c, and stops c from polling again before that.
+func deadlineAfter(t *testing.T, c *scylla.Client, n int32) context.Context {
+	t.Helper()
+	c.PollInterval = time.Hour
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	scyllatest.CancelOnResponse(c, cancelAfter(n, cancel))
+
+	return ctx
+}
+
+// override sets *p to v for the test and restores it after.
+func override[T any](t *testing.T, p *T, v T) {
+	t.Helper()
+	old := *p
+	t.Cleanup(func() { *p = old })
+	*p = v
 }
 
 func TestSettle(t *testing.T) {
@@ -315,11 +331,9 @@ func TestSettle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lostAfter, finalPass := privateconn.LostAfter, privateconn.FinalPass
-			t.Cleanup(func() { privateconn.LostAfter, privateconn.FinalPass = lostAfter, finalPass })
-			privateconn.FinalPass = time.Second
+			override(t, &privateconn.FinalPass, time.Second)
 			if tt.lostAfter != 0 {
-				privateconn.LostAfter = tt.lostAfter
+				override(t, &privateconn.LostAfter, tt.lostAfter)
 			}
 
 			srv := scyllatest.New(t)
@@ -369,10 +383,8 @@ func TestSettle(t *testing.T) {
 }
 
 func TestSettleLimitCountsFromLastGoodAnswer(t *testing.T) {
-	lostAfter := privateconn.LostAfter
-	t.Cleanup(func() { privateconn.LostAfter = lostAfter })
 	const limit = 200 * time.Millisecond
-	privateconn.LostAfter = limit
+	override(t, &privateconn.LostAfter, limit)
 
 	srv := scyllatest.New(t)
 	start := time.Now()

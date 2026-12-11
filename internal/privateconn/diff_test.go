@@ -1,7 +1,6 @@
 package privateconn_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -40,7 +39,7 @@ func TestStatusDiff(t *testing.T) {
 			}
 			config := terraform.NewResourceConfigRaw(map[string]any{"name": "n"})
 
-			diff, err := statusResource().Diff(context.Background(), state, config, nil)
+			diff, err := statusResource().Diff(t.Context(), state, config, nil)
 			require.NoError(t, err)
 
 			if !tt.wantComputed {

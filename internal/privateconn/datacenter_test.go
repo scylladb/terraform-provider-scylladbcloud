@@ -1,7 +1,6 @@
 package privateconn_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
@@ -40,20 +39,20 @@ func TestResolveDatacenter(t *testing.T) {
 	c := srv.Client(t)
 
 	t.Run("any letter case", func(t *testing.T) {
-		dc, err := privateconn.ResolveDatacenter(context.Background(), c, plKind, 3, "aws_us_east_1")
+		dc, err := privateconn.ResolveDatacenter(t.Context(), c, plKind, 3, "aws_us_east_1")
 		require.NoError(t, err)
 		require.Equal(t, int64(30), dc.ID)
 	})
 
 	t.Run("not found lists the names", func(t *testing.T) {
-		_, err := privateconn.ResolveDatacenter(context.Background(), c, plKind, 3, "nope")
+		_, err := privateconn.ResolveDatacenter(t.Context(), c, plKind, 3, "nope")
 		require.EqualError(t, err, `datacenter "nope" was not found in cluster 3; `+
 			`its ACTIVE datacenters are: AWS_US_EAST_1, GCP_EU_WEST_1. `+
 			`Use scylladbcloud_cluster.<name>.datacenter or the name shown in the ScyllaDB Cloud console`)
 	})
 
 	t.Run("other cloud", func(t *testing.T) {
-		_, err := privateconn.ResolveDatacenter(context.Background(), c, plKind, 3, "GCP_EU_WEST_1")
+		_, err := privateconn.ResolveDatacenter(t.Context(), c, plKind, 3, "GCP_EU_WEST_1")
 		require.EqualError(t, err, `scylladbcloud_aws_private_link needs a datacenter on AWS, `+
 			`and datacenter GCP_EU_WEST_1 of cluster 3 runs on GCP`)
 	})
@@ -62,7 +61,7 @@ func TestResolveDatacenter(t *testing.T) {
 		srv := scyllatest.New(t)
 		serveDatacenters(srv, model.Datacenter{ID: 32, Name: "GCP_EU_WEST_1"})
 
-		dc, err := privateconn.ResolveDatacenter(context.Background(), srv.Client(t), plKind, 3, "GCP_EU_WEST_1")
+		dc, err := privateconn.ResolveDatacenter(t.Context(), srv.Client(t), plKind, 3, "GCP_EU_WEST_1")
 		require.NoError(t, err)
 		require.Equal(t, int64(32), dc.ID)
 	})
@@ -71,7 +70,7 @@ func TestResolveDatacenter(t *testing.T) {
 		srv := scyllatest.New(t)
 		srv.Error(http.MethodGet, dcsPath, "000002")
 
-		_, err := privateconn.ResolveDatacenter(context.Background(), srv.Client(t), plKind, 3, "AWS_US_EAST_1")
+		_, err := privateconn.ResolveDatacenter(t.Context(), srv.Client(t), plKind, 3, "AWS_US_EAST_1")
 		require.ErrorContains(t, err, "cannot list the datacenters of cluster 3: ")
 		require.Equal(t, "000002", scylla.APICode(err))
 	})
@@ -82,17 +81,17 @@ func TestDatacenterName(t *testing.T) {
 	serveDatacenters(srv, aws(30, "AWS_US_EAST_1"))
 	c := srv.Client(t)
 
-	name, err := privateconn.DatacenterName(context.Background(), c, 3, 30)
+	name, err := privateconn.DatacenterName(t.Context(), c, 3, 30)
 	require.NoError(t, err)
 	require.Equal(t, "AWS_US_EAST_1", name)
 
-	_, err = privateconn.DatacenterName(context.Background(), c, 3, 99)
+	_, err = privateconn.DatacenterName(t.Context(), c, 3, 99)
 	require.EqualError(t, err, "datacenter ID 99 of cluster 3 is not ACTIVE yet; retry the import when it is")
 
 	failing := scyllatest.New(t)
 	failing.Error(http.MethodGet, dcsPath, "000002")
 
-	_, err = privateconn.DatacenterName(context.Background(), failing.Client(t), 3, 30)
+	_, err = privateconn.DatacenterName(t.Context(), failing.Client(t), 3, 30)
 	require.ErrorContains(t, err, "cannot list the datacenters of cluster 3: ")
 	require.Equal(t, "000002", scylla.APICode(err))
 }

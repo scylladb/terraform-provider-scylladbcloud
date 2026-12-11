@@ -1,11 +1,9 @@
 package privateconn_test
 
 import (
-	"context"
 	"net/http"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -21,8 +19,8 @@ const (
 	principalC = "arn:aws:iam::123456789012:role/c"
 )
 
-// patched is a hand-made answer of the update call.
-func patched() scyllatest.Response {
+// accepted is a hand-made answer of the update or delete call.
+func accepted() scyllatest.Response {
 	return scyllatest.Response{Data: map[string]any{"id": 91}}
 }
 
@@ -38,11 +36,12 @@ func updConn(status, name, serviceName string, principals ...string) scyllatest.
 	}}
 }
 
-// updSetup returns a server whose connection route answers conns in turn (the
-// first one is the answer of Read), whose request route answers reqs when
-// given, and whose update answers request 91.
-func updSetup(
+// writeSetup returns a server whose connection route answers conns in turn
+// (the first one is the answer of Read), whose request route answers reqs when
+// given, and whose write call of method answers request 91.
+func writeSetup(
 	t *testing.T,
+	method string,
 	conns []scyllatest.Response,
 	reqs ...scyllatest.Response,
 ) (*scyllatest.Server, *scylla.Client) {
@@ -50,7 +49,7 @@ func updSetup(
 	shorten(t)
 	srv := scyllatest.New(t)
 	srv.Sequence(http.MethodGet, connPath, conns...)
-	srv.Sequence(http.MethodPatch, connPath, patched())
+	srv.Sequence(method, connPath, accepted())
 	if len(reqs) > 0 {
 		srv.Sequence(http.MethodGet, reqPath, reqs...)
 	}
@@ -81,7 +80,9 @@ func removed(have, want []string) []string {
 }
 
 func TestUpdateSendsOnePatchWithDesiredState(t *testing.T) {
-	srv, c := updSetup(t,
+	srv, c := writeSetup(
+		t,
+		http.MethodPatch,
 		[]scyllatest.Response{
 			updConn("ACTIVE", "pl", "svc", principalA),
 			updConn("ACTIVE", "n2", "svc", principalA),
@@ -102,7 +103,7 @@ func TestUpdateSendsOnePatchWithDesiredState(t *testing.T) {
 }
 
 func TestUpdateActiveInSyncSendsNothing(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA)})
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA)})
 
 	conn, warnings, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("pl", principalA))
 
@@ -147,7 +148,7 @@ func TestUpdateRepairsFailedConnection(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, c := updSetup(t, tt.conns, tt.reqs...)
+			srv, c := writeSetup(t, http.MethodPatch, tt.conns, tt.reqs...)
 
 			conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, tt.want)
 
@@ -162,7 +163,7 @@ func TestUpdateRepairsFailedConnection(t *testing.T) {
 }
 
 func TestUpdateNeverProvisionedReturnsReplace(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{updConn("FAILED", "pl", "", principalA)})
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{updConn("FAILED", "pl", "", principalA)})
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
 
@@ -174,7 +175,9 @@ func TestUpdateNeverProvisionedReturnsReplace(t *testing.T) {
 }
 
 func TestUpdateWaitsForPendingBeforePatch(t *testing.T) {
-	srv, c := updSetup(t,
+	srv, c := writeSetup(
+		t,
+		http.MethodPatch,
 		[]scyllatest.Response{
 			updConn("PENDING", "pl", "svc", principalA),
 			updConn("PENDING", "pl", "svc", principalA),
@@ -187,7 +190,7 @@ func TestUpdateWaitsForPendingBeforePatch(t *testing.T) {
 	var readsAtPatch int
 	srv.Handle(http.MethodPatch, connPath, func(*http.Request, []byte) scyllatest.Response {
 		readsAtPatch = len(srv.CallsTo(http.MethodGet, connPath))
-		return patched()
+		return accepted()
 	})
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
@@ -199,12 +202,8 @@ func TestUpdateWaitsForPendingBeforePatch(t *testing.T) {
 }
 
 func TestUpdatePendingTimeoutSendsNothing(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{updConn("PENDING", "pl", "svc", principalA)})
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{updConn("PENDING", "pl", "svc", principalA)})
+	ctx := deadlineAfter(t, c, 2)
 
 	conn, _, err := privateconn.Update(ctx, c, plKind, 3, 12, desired("n2", principalA))
 
@@ -219,16 +218,16 @@ func TestUpdatePendingTimeoutSendsNothing(t *testing.T) {
 func TestUpdatePendingEndsAtDeadlineSendsNothing(t *testing.T) {
 	// The last look after the deadline sees ACTIVE with another name, so the
 	// connection is not in sync.
-	srv, c := updSetup(t, []scyllatest.Response{
-		updConn("PENDING", "pl", "svc", principalA),
-		updConn("PENDING", "pl", "svc", principalA),
-		updConn("ACTIVE", "other", "svc", principalA),
-	})
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+	srv, c := writeSetup(
+		t,
+		http.MethodPatch,
+		[]scyllatest.Response{
+			updConn("PENDING", "pl", "svc", principalA),
+			updConn("PENDING", "pl", "svc", principalA),
+			updConn("ACTIVE", "other", "svc", principalA),
+		},
+	)
+	ctx := deadlineAfter(t, c, 2)
 
 	conn, _, err := privateconn.Update(ctx, c, plKind, 3, 12, desired("n2", principalA))
 
@@ -239,7 +238,7 @@ func TestUpdatePendingEndsAtDeadlineSendsNothing(t *testing.T) {
 }
 
 func TestUpdateFailsWhenDeleting(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{updConn("DELETING", "pl", "svc", principalA)})
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{updConn("DELETING", "pl", "svc", principalA)})
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
 
@@ -271,7 +270,7 @@ func TestUpdateUnclearStateSendsNothing(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, c := updSetup(t, tt.conns)
+			srv, c := writeSetup(t, http.MethodPatch, tt.conns)
 
 			conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
 
@@ -293,13 +292,13 @@ func TestUpdateGoneKeepsID(t *testing.T) {
 		conns []scyllatest.Response
 		patch scyllatest.Response
 	}{
-		{name: "on_read", conns: []scyllatest.Response{gone}, patch: patched()},
+		{name: "on_read", conns: []scyllatest.Response{gone}, patch: accepted()},
 		{
 			name: "while_waiting",
 			conns: []scyllatest.Response{
 				updConn("PENDING", "pl", "svc", principalA), gone,
 			},
-			patch: patched(),
+			patch: accepted(),
 		},
 		{
 			name:  "on_patch",
@@ -311,13 +310,13 @@ func TestUpdateGoneKeepsID(t *testing.T) {
 			conns: []scyllatest.Response{
 				updConn("ACTIVE", "pl", "svc", principalA), gone,
 			},
-			patch: patched(),
+			patch: accepted(),
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, c := updSetup(t, tt.conns, reqAnswer("IN_PROGRESS"))
+			srv, c := writeSetup(t, http.MethodPatch, tt.conns, reqAnswer("IN_PROGRESS"))
 			srv.Sequence(http.MethodPatch, connPath, tt.patch)
 
 			conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
@@ -332,7 +331,7 @@ func TestUpdateGoneKeepsID(t *testing.T) {
 func TestUpdateRejectsOtherType(t *testing.T) {
 	other := updConn("ACTIVE", "pl", "svc", principalA)
 	other.Data.(map[string]any)["type"] = "AWS_TGW_ATTACHMENT"
-	srv, c := updSetup(t, []scyllatest.Response{other})
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{other})
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
 
@@ -343,7 +342,9 @@ func TestUpdateRejectsOtherType(t *testing.T) {
 }
 
 func TestUpdateRequestFailedConnectionActive(t *testing.T) {
-	_, c := updSetup(t,
+	_, c := writeSetup(
+		t,
+		http.MethodPatch,
 		[]scyllatest.Response{
 			updConn("ACTIVE", "pl", "svc", principalA),
 			updConn("ACTIVE", "pl", "svc", principalA),
@@ -360,41 +361,26 @@ func TestUpdateRequestFailedConnectionActive(t *testing.T) {
 }
 
 func TestUpdateWaitEnds(t *testing.T) {
-	tests := []struct {
-		name string
-		conn scyllatest.Response
-		req  scyllatest.Response
-		want string
-	}{
-		{
-			name: "deleting",
-			conn: updConn("DELETING", "pl", "svc", principalA),
-			req:  reqAnswer("IN_PROGRESS"),
-			want: "connection 12 is being deleted by another operation",
-		},
-	}
+	_, c := writeSetup(
+		t,
+		http.MethodPatch,
+		[]scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA), updConn("DELETING", "pl", "svc", principalA)},
+		reqAnswer("IN_PROGRESS"),
+	)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, c := updSetup(t, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA), tt.conn}, tt.req)
+	_, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
 
-			_, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
-
-			require.ErrorContains(t, err, tt.want)
-		})
-	}
+	require.ErrorContains(t, err, "connection 12 is being deleted by another operation")
 }
 
 func TestUpdateTimeoutAfterPatch(t *testing.T) {
-	_, c := updSetup(t,
+	_, c := writeSetup(
+		t,
+		http.MethodPatch,
 		[]scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA), updConn("PENDING", "pl", "svc", principalA)},
 		reqAnswer("IN_PROGRESS"),
 	)
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(4, cancel))
+	ctx := deadlineAfter(t, c, 4)
 
 	conn, _, err := privateconn.Update(ctx, c, plKind, 3, 12, desired("n2", principalA))
 
@@ -405,7 +391,9 @@ func TestUpdateTimeoutAfterPatch(t *testing.T) {
 }
 
 func TestUpdateErrorRefreshesStateFromAPI(t *testing.T) {
-	_, c := updSetup(t,
+	_, c := writeSetup(
+		t,
+		http.MethodPatch,
 		[]scyllatest.Response{
 			updConn("ACTIVE", "pl", "svc", principalA),
 			updConn("FAILED", "during-wait", "svc", principalA),
@@ -422,7 +410,7 @@ func TestUpdateErrorRefreshesStateFromAPI(t *testing.T) {
 }
 
 func TestUpdateReadErrorSendsNothing(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{apiError("000002")})
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{apiError("000002")})
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
 
@@ -432,10 +420,14 @@ func TestUpdateReadErrorSendsNothing(t *testing.T) {
 }
 
 func TestUpdatePatchSentOnce(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{
-		updConn("ACTIVE", "pl", "svc", principalA),
-		updConn("ACTIVE", "applied", "svc", principalA),
-	})
+	srv, c := writeSetup(
+		t,
+		http.MethodPatch,
+		[]scyllatest.Response{
+			updConn("ACTIVE", "pl", "svc", principalA),
+			updConn("ACTIVE", "applied", "svc", principalA),
+		},
+	)
 	srv.Sequence(http.MethodPatch, connPath, scyllatest.Response{Status: http.StatusBadGateway, Error: "BAD_GATEWAY"})
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
@@ -448,10 +440,14 @@ func TestUpdatePatchSentOnce(t *testing.T) {
 }
 
 func TestUpdate085015MayHaveBeenAccepted(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{
-		updConn("ACTIVE", "pl", "svc", principalA),
-		updConn("PENDING", "fresh", "svc", principalA),
-	})
+	srv, c := writeSetup(
+		t,
+		http.MethodPatch,
+		[]scyllatest.Response{
+			updConn("ACTIVE", "pl", "svc", principalA),
+			updConn("PENDING", "fresh", "svc", principalA),
+		},
+	)
 	srv.Sequence(http.MethodPatch, connPath, apiError("085015"))
 
 	conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
@@ -469,7 +465,7 @@ func TestUpdate085015MayHaveBeenAccepted(t *testing.T) {
 func TestUpdateRefusedCodes(t *testing.T) {
 	for _, code := range []string{"085027", "085036", "085018", "085011"} {
 		t.Run(code, func(t *testing.T) {
-			srv, c := updSetup(t, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA)})
+			srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA)})
 			srv.Sequence(http.MethodPatch, connPath, apiError(code))
 
 			conn, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
@@ -483,7 +479,7 @@ func TestUpdateRefusedCodes(t *testing.T) {
 }
 
 func TestUpdateRefused000000IsNeutral(t *testing.T) {
-	srv, c := updSetup(t, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA)})
+	srv, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA)})
 	srv.Sequence(http.MethodPatch, connPath, apiError("000000"))
 
 	_, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, desired("n2", principalA))
@@ -495,7 +491,9 @@ func TestUpdateRefused000000IsNeutral(t *testing.T) {
 }
 
 func TestUpdateUndecidedKeepsApplyAgainText(t *testing.T) {
-	_, c := updSetup(t,
+	_, c := writeSetup(
+		t,
+		http.MethodPatch,
 		[]scyllatest.Response{updConn("ACTIVE", "pl", "svc", principalA), updConn("INIT", "pl", "svc", principalA)},
 		reqAnswer("IN_PROGRESS"),
 	)
@@ -559,19 +557,14 @@ func TestUpdateReturnsWarningWithErrorAfterPatch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, c := updSetup(t, tt.conns, tt.reqs...)
+			srv, c := writeSetup(t, http.MethodPatch, tt.conns, tt.reqs...)
 			if tt.patch != nil {
 				srv.Sequence(http.MethodPatch, connPath, *tt.patch)
 			}
 
 			ctx := t.Context()
 			if tt.slow {
-				c.PollInterval = time.Hour
-
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
-				defer cancel()
-				scyllatest.CancelOnResponse(c, cancelAfter(4, cancel))
+				ctx = deadlineAfter(t, c, 4)
 			}
 
 			conn, warnings, err := privateconn.Update(ctx, c, plKind, 3, 12, desired("pl2", principalA))
@@ -596,7 +589,7 @@ func TestUpdateReturnsNoWarningWithOtherErrors(t *testing.T) {
 		{
 			name:  "refused",
 			conns: []scyllatest.Response{both("ACTIVE")},
-			patch: &scyllatest.Response{Status: http.StatusOK, Error: "085036"},
+			patch: &scyllatest.Response{Error: "085036"},
 		},
 		{
 			name:  "not_applied",
@@ -611,7 +604,7 @@ func TestUpdateReturnsNoWarningWithOtherErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, c := updSetup(t, tt.conns, tt.reqs...)
+			srv, c := writeSetup(t, http.MethodPatch, tt.conns, tt.reqs...)
 			if tt.patch != nil {
 				srv.Sequence(http.MethodPatch, connPath, *tt.patch)
 			}
@@ -640,7 +633,9 @@ func TestUpdateWarnsOnPrincipalRemoval(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, c := updSetup(t,
+			_, c := writeSetup(
+				t,
+				http.MethodPatch,
 				[]scyllatest.Response{
 					updConn("ACTIVE", "pl", "svc", principalA, principalB),
 					updConn("ACTIVE", "pl2", "svc", principalA),
@@ -686,7 +681,7 @@ func TestUpdateFailedSaysOldAccessMayApply(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, c := updSetup(t, []scyllatest.Response{tt.before, failed}, reqAnswer("FAILED"))
+			_, c := writeSetup(t, http.MethodPatch, []scyllatest.Response{tt.before, failed}, reqAnswer("FAILED"))
 
 			_, _, err := privateconn.Update(t.Context(), c, plKind, 3, 12, tt.want)
 

@@ -1,7 +1,6 @@
 package privateconn_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -45,24 +44,21 @@ func row(id int64, name, typ string) map[string]any {
 // connWith is a hand-made connection answer with a data object and an error
 // object (nil for none).
 func connWith(status string, data map[string]any, errObj map[string]any) scyllatest.Response {
-	var e any
-	if errObj != nil {
-		e = errObj
-	}
 	return scyllatest.Response{Data: map[string]any{
-		"id": 12, "name": "pl", "type": "AWS_PRIVATE_LINK", "status": status, "data": data, "error": e,
+		"id":     12,
+		"name":   "pl",
+		"type":   "AWS_PRIVATE_LINK",
+		"status": status,
+		"data":   data,
+		"error":  errObj,
 	}}
 }
 
 // shorten sets the windows of the package for the test and restores them.
 func shorten(t *testing.T) {
 	t.Helper()
-	lostAfter, finalPass, adoptWait := privateconn.LostAfter, privateconn.FinalPass, privateconn.AdoptWait
-	t.Cleanup(func() {
-		privateconn.LostAfter, privateconn.FinalPass, privateconn.AdoptWait = lostAfter, finalPass, adoptWait
-	})
-	privateconn.FinalPass = time.Second
-	privateconn.AdoptWait = 30 * time.Millisecond
+	override(t, &privateconn.FinalPass, time.Second)
+	override(t, &privateconn.AdoptWait, 30*time.Millisecond)
 }
 
 // idLog records what the resource saves.
@@ -201,11 +197,7 @@ func TestCreateDeletingDuringWait(t *testing.T) {
 
 func TestCreateTimeoutKeepsIDAndExplains(t *testing.T) {
 	_, c := setup(t, []scyllatest.Response{connAnswer("PENDING")}, []scyllatest.Response{reqAnswer("IN_PROGRESS")})
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(4, cancel))
+	ctx := deadlineAfter(t, c, 4)
 
 	var log idLog
 	conn, _, err := privateconn.Create(ctx, c, plKind, 3, createRequest(), log.save)
@@ -371,7 +363,7 @@ func TestCreateUnansweredWaitsForLateConnection(t *testing.T) {
 		apiError("UNKNOWN_ERROR"),
 		listOf(row(12, "pl", "AWS_PRIVATE_LINK")),
 	)
-	privateconn.AdoptWait = 5 * time.Second
+	override(t, &privateconn.AdoptWait, 5*time.Second)
 
 	var log idLog
 	_, warnings, err := privateconn.Create(t.Context(), c, plKind, 3, createRequest(), log.save)
@@ -391,12 +383,8 @@ func TestCreateUnansweredAtDeadline(t *testing.T) {
 			Error:  "BAD_GATEWAY",
 		})
 		srv.Sequence(http.MethodGet, listPath, listOf(), listOf(row(12, "pl", "AWS_PRIVATE_LINK")))
-		privateconn.AdoptWait = time.Hour
-		c.PollInterval = time.Hour
-
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+		override(t, &privateconn.AdoptWait, time.Hour)
+		ctx := deadlineAfter(t, c, 2)
 
 		var log idLog
 		conn, warnings, err := privateconn.Create(ctx, c, plKind, 3, createRequest(), log.save)
@@ -413,12 +401,8 @@ func TestCreateUnansweredAtDeadline(t *testing.T) {
 			Status: http.StatusBadGateway,
 			Error:  "BAD_GATEWAY",
 		})
-		privateconn.AdoptWait = time.Hour
-		c.PollInterval = time.Hour
-
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+		override(t, &privateconn.AdoptWait, time.Hour)
+		ctx := deadlineAfter(t, c, 2)
 
 		var log idLog
 		_, _, err := privateconn.Create(ctx, c, plKind, 3, createRequest(), log.save)

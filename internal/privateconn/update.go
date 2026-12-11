@@ -36,9 +36,8 @@ func Update(
 	u := &updater{c: c, clusterID: clusterID, connID: connID, start: time.Now()}
 
 	conn, err := Read(ctx, c, k, clusterID, connID)
-	var wrongType *wrongTypeError
-	switch {
-	case errors.As(err, &wrongType):
+	switch _, wrongType := errors.AsType[*wrongTypeError](err); {
+	case wrongType:
 		return nil, nil, err
 	case err != nil:
 		return u.fail(ctx, err)
@@ -85,8 +84,7 @@ func Update(
 		return u.fail(ctx, errE21(connID, u.start, Result{Conn: conn}))
 	}
 
-	data := want.Data
-	reqID, err := c.PatchConnection(ctx, clusterID, connID, &model.ConnectionPatch{Name: want.Name, Data: &data})
+	reqID, err := c.PatchConnection(ctx, clusterID, connID, &model.ConnectionPatch{Name: want.Name, Data: &want.Data})
 
 	var warnings []string
 	if len(removed) > 0 {

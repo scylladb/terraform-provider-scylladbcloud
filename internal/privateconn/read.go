@@ -38,7 +38,7 @@ func Read(ctx context.Context, c *scylla.Client, k Kind, clusterID, connID int64
 			return conn, nil
 		case scylla.IsConnectionGone(err):
 			return nil, nil
-		case scylla.APICode(err) == "000002":
+		case scylla.IsForbiddenErr(err):
 			return nil, errE10(connID, clusterID, err)
 		}
 	}

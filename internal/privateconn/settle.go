@@ -30,7 +30,7 @@ func Settle(ctx context.Context, c *scylla.Client, clusterID, connID, reqID int6
 	defer t.Stop()
 
 	for {
-		if end, ok := w.pass(ctx); ok {
+		if end := w.pass(ctx); end != 0 {
 			return w.result(end)
 		}
 
@@ -39,12 +39,7 @@ func Settle(ctx context.Context, c *scylla.Client, clusterID, connID, reqID int6
 			last, cancel := finalPass(ctx)
 			defer cancel()
 
-			end, ok := w.pass(last)
-			if !ok {
-				end = EndTimeout
-			}
-
-			return w.result(end)
+			return w.result(cmp.Or(w.pass(last), EndTimeout))
 		case <-t.C:
 		}
 	}
@@ -72,10 +67,10 @@ func (w *waiter) result(end End) Result {
 	return w.res
 }
 
-// pass reads the request, then the connection, and reports whether the wait
-// is over, and why. It reads the request first, so that the connection it
-// judges is never older than the request status.
-func (w *waiter) pass(ctx context.Context) (End, bool) {
+// pass reads the request, then the connection, and returns why the wait is
+// over, or 0 when it is not. It reads the request first, so that the
+// connection it judges is never older than the request status.
+func (w *waiter) pass(ctx context.Context) End {
 	var req model.ClusterRequest
 	var reqErr error
 	if w.reqID != 0 {
@@ -91,24 +86,18 @@ func (w *waiter) pass(ctx context.Context) (End, bool) {
 	}
 
 	if scylla.IsConnectionGone(connErr) {
-		return EndGone, true
-	}
-
-	// Only this code ends the wait early, because the token cannot use the
-	// cluster. Other coded errors come and go.
-	const denied = "000002"
-	if scylla.APICode(connErr) == denied || scylla.APICode(reqErr) == denied {
-		w.res.Err = cmp.Or(connErr, reqErr)
-		return EndLost, true
+		return EndGone
 	}
 
 	if connErr != nil || reqErr != nil {
 		w.res.Err = cmp.Or(connErr, reqErr)
-		if time.Since(w.lastOK) > LostAfter {
-			return EndLost, true
+		// Only a forbidden error ends the wait early, because the token
+		// cannot use the cluster. Other coded errors come and go.
+		if scylla.IsForbiddenErr(connErr) || scylla.IsForbiddenErr(reqErr) || time.Since(w.lastOK) > LostAfter {
+			return EndLost
 		}
 
-		return 0, false
+		return 0
 	}
 
 	w.lastOK = time.Now()
@@ -121,27 +110,27 @@ func (w *waiter) pass(ctx context.Context) (End, bool) {
 	case "DELETING":
 		switch {
 		case w.op != OpDelete:
-			return EndDeleting, true
+			return EndDeleting
 		case dead:
-			return EndRequestDead, true
+			return EndRequestDead
 		}
 	case "PENDING":
 		if dead {
-			return EndRequestDead, true
+			return EndRequestDead
 		}
 	case "ACTIVE":
 		if !open {
-			return EndActive, true
+			return EndActive
 		}
 	case "FAILED":
 		// A repair that has not started yet leaves the connection FAILED
 		// while its request is open.
 		if !open {
-			return EndFailed, true
+			return EndFailed
 		}
 	default:
-		return EndUnknownStatus, true
+		return EndUnknownStatus
 	}
 
-	return 0, false
+	return 0
 }

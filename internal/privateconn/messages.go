@@ -130,10 +130,7 @@ func errE07(op Op, connID int64, r Result) error {
 		seen = append(seen, "no answer was read")
 	}
 
-	contact := fmt.Sprintf("connection ID %d", connID)
-	if r.Req != nil && r.Req.ID != 0 {
-		contact += fmt.Sprintf(" and request ID %d", r.Req.ID)
-	}
+	contact := contactIDs(connID, r)
 
 	var next string
 	switch op {
@@ -388,11 +385,6 @@ func errE35(connID int64, start time.Time, r Result) error {
 		seen += "; last reason: " + reason(r.Conn)
 	}
 
-	contact := fmt.Sprintf("connection ID %d", connID)
-	if r.Req != nil && r.Req.ID != 0 {
-		contact += fmt.Sprintf(" and request ID %d", r.Req.ID)
-	}
-
 	return fmt.Errorf(
 		"timed out after %s waiting for connection %d to be deleted (%s). "+
 			"The connection stays in state and may still accept endpoints. "+
@@ -400,6 +392,17 @@ func errE35(connID int64, start time.Time, r Result) error {
 		time.Since(start).Round(time.Second),
 		connID,
 		seen,
-		contact,
+		contactIDs(connID, r),
 	)
+}
+
+// contactIDs names the connection, and the request when r has one, for a
+// support contact.
+func contactIDs(connID int64, r Result) string {
+	ids := fmt.Sprintf("connection ID %d", connID)
+	if r.Req != nil && r.Req.ID != 0 {
+		ids += fmt.Sprintf(" and request ID %d", r.Req.ID)
+	}
+
+	return ids
 }

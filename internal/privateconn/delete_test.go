@@ -1,49 +1,24 @@
 package privateconn_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/privateconn"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
 )
-
-// deleted is a hand-made answer of the delete call.
-func deleted() scyllatest.Response {
-	return scyllatest.Response{Data: map[string]any{"id": 91}}
-}
 
 // delConn is a hand-made connection answer with wire keys.
 func delConn(status string) scyllatest.Response {
 	return updConn(status, "pl", "svc", principalA)
 }
 
-// delSetup returns a server whose connection route answers conns in turn (the
-// first one is the answer of Read), whose request route answers reqs when
-// given, and whose delete answers request 91.
-func delSetup(
-	t *testing.T,
-	conns []scyllatest.Response,
-	reqs ...scyllatest.Response,
-) (*scyllatest.Server, *scylla.Client) {
-	t.Helper()
-	shorten(t)
-	srv := scyllatest.New(t)
-	srv.Sequence(http.MethodGet, connPath, conns...)
-	srv.Sequence(http.MethodDelete, connPath, deleted())
-	if len(reqs) > 0 {
-		srv.Sequence(http.MethodGet, reqPath, reqs...)
-	}
-	return srv, srv.Client(t)
-}
-
 func TestDeleteWaitsUntilGone(t *testing.T) {
-	srv, c := delSetup(t,
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
 		[]scyllatest.Response{delConn("ACTIVE"), delConn("DELETING"), apiError("083002")},
 		reqAnswer("COMPLETED"),
 	)
@@ -59,7 +34,7 @@ func TestDeleteWaitsUntilGone(t *testing.T) {
 func TestDeleteAlreadyGone(t *testing.T) {
 	for _, code := range []string{"083002", "040001"} {
 		t.Run(code, func(t *testing.T) {
-			srv, c := delSetup(t, []scyllatest.Response{apiError(code)})
+			srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{apiError(code)})
 
 			err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -72,7 +47,7 @@ func TestDeleteAlreadyGone(t *testing.T) {
 func TestDeleteGoneOnDeleteCall(t *testing.T) {
 	for _, code := range []string{"083002", "040001"} {
 		t.Run(code, func(t *testing.T) {
-			srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE")})
+			srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE")})
 			srv.Sequence(http.MethodDelete, connPath, apiError(code))
 
 			err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -85,7 +60,7 @@ func TestDeleteGoneOnDeleteCall(t *testing.T) {
 }
 
 func TestDeleteReadErrorSendsNothing(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{apiError("000002")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{apiError("000002")})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -96,7 +71,7 @@ func TestDeleteReadErrorSendsNothing(t *testing.T) {
 func TestDeleteRejectsOtherType(t *testing.T) {
 	other := delConn("ACTIVE")
 	other.Data.(map[string]any)["type"] = "AWS_TGW_ATTACHMENT"
-	srv, c := delSetup(t, []scyllatest.Response{other})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{other})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -107,17 +82,21 @@ func TestDeleteRejectsOtherType(t *testing.T) {
 }
 
 func TestDeleteWaitsWhilePending(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{
-		delConn("PENDING"),
-		delConn("PENDING"),
-		delConn("FAILED"),
-		apiError("083002"),
-	})
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
+		[]scyllatest.Response{
+			delConn("PENDING"),
+			delConn("PENDING"),
+			delConn("FAILED"),
+			apiError("083002"),
+		},
+	)
 
 	var readsAtDelete int
 	srv.Handle(http.MethodDelete, connPath, func(*http.Request, []byte) scyllatest.Response {
 		readsAtDelete = len(srv.CallsTo(http.MethodGet, connPath))
-		return deleted()
+		return accepted()
 	})
 	srv.Sequence(http.MethodGet, reqPath, reqAnswer("COMPLETED"))
 
@@ -129,12 +108,8 @@ func TestDeleteWaitsWhilePending(t *testing.T) {
 }
 
 func TestDeletePendingAtDeadlineSendsNothing(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("PENDING")})
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("PENDING")})
+	ctx := deadlineAfter(t, c, 2)
 
 	err := privateconn.Delete(ctx, c, plKind, 3, 12)
 
@@ -150,12 +125,12 @@ func TestDeletePendingEndsAtDeadlineSendsNothing(t *testing.T) {
 	for _, status := range []string{"ACTIVE", "FAILED"} {
 		t.Run(status, func(t *testing.T) {
 			// The last look after the deadline sees the end of the wait.
-			srv, c := delSetup(t, []scyllatest.Response{delConn("PENDING"), delConn("PENDING"), delConn(status)})
-			c.PollInterval = time.Hour
-
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+			srv, c := writeSetup(
+				t,
+				http.MethodDelete,
+				[]scyllatest.Response{delConn("PENDING"), delConn("PENDING"), delConn(status)},
+			)
+			ctx := deadlineAfter(t, c, 2)
 
 			err := privateconn.Delete(ctx, c, plKind, 3, 12)
 
@@ -167,7 +142,7 @@ func TestDeletePendingEndsAtDeadlineSendsNothing(t *testing.T) {
 }
 
 func TestDeletePendingUnknownStatusSendsNothing(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("PENDING"), delConn("INIT")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("PENDING"), delConn("INIT")})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -179,7 +154,7 @@ func TestDeletePendingUnknownStatusSendsNothing(t *testing.T) {
 }
 
 func TestDeletePendingGoneWhileWaiting(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("PENDING"), apiError("083002")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("PENDING"), apiError("083002")})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -188,7 +163,11 @@ func TestDeletePendingGoneWhileWaiting(t *testing.T) {
 }
 
 func TestDeleteAlreadyDeletingSendsNoDelete(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("DELETING"), delConn("DELETING"), apiError("083002")})
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
+		[]scyllatest.Response{delConn("DELETING"), delConn("DELETING"), apiError("083002")},
+	)
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -199,7 +178,11 @@ func TestDeleteAlreadyDeletingSendsNoDelete(t *testing.T) {
 }
 
 func TestDeleteSentOnce(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE"), delConn("DELETING"), apiError("083002")})
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
+		[]scyllatest.Response{delConn("ACTIVE"), delConn("DELETING"), apiError("083002")},
+	)
 	srv.Sequence(http.MethodDelete, connPath, scyllatest.Response{Status: http.StatusBadGateway, Error: "BAD_GATEWAY"})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -210,7 +193,11 @@ func TestDeleteSentOnce(t *testing.T) {
 }
 
 func TestDelete083003AfterWriteWaits(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE"), delConn("DELETING"), apiError("083002")})
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
+		[]scyllatest.Response{delConn("ACTIVE"), delConn("DELETING"), apiError("083002")},
+	)
 	srv.Sequence(http.MethodDelete, connPath, apiError("083003"))
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -221,7 +208,7 @@ func TestDelete083003AfterWriteWaits(t *testing.T) {
 }
 
 func TestDelete083003AfterWriteGone(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE"), apiError("083002")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE"), apiError("083002")})
 	srv.Sequence(http.MethodDelete, connPath, apiError("083003"))
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -231,7 +218,7 @@ func TestDelete083003AfterWriteGone(t *testing.T) {
 }
 
 func TestDelete083003BeforeWriteRefuses(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE")})
 	srv.Sequence(http.MethodDelete, connPath, apiError("083003"))
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -247,7 +234,7 @@ func TestDelete083003BeforeWriteRefuses(t *testing.T) {
 }
 
 func TestDeleteRefusedSaysStillLive(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE")})
 	srv.Sequence(http.MethodDelete, connPath, apiError("000000"))
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -265,7 +252,7 @@ func TestDeleteRefusedSaysStillLive(t *testing.T) {
 }
 
 func TestDeleteNotAcceptedAfterLostAnswer(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE")})
 	srv.Sequence(http.MethodDelete, connPath, scyllatest.Response{Status: http.StatusBadGateway, Error: "BAD_GATEWAY"})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -277,7 +264,7 @@ func TestDeleteNotAcceptedAfterLostAnswer(t *testing.T) {
 }
 
 func TestDeleteNotAcceptedAndUnreadable(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE"), apiError("UNKNOWN_ERROR")})
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE"), apiError("UNKNOWN_ERROR")})
 	srv.Sequence(http.MethodDelete, connPath, scyllatest.Response{Status: http.StatusBadGateway, Error: "BAD_GATEWAY"})
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
@@ -292,10 +279,7 @@ func TestDeleteNotAcceptedAndUnreadable(t *testing.T) {
 
 func TestDeleteRequestFailed(t *testing.T) {
 	failing := connWith("DELETING", map[string]any{}, map[string]any{"code": "080024", "message": "m"})
-	srv, c := delSetup(t,
-		[]scyllatest.Response{delConn("ACTIVE"), failing},
-		reqAnswer("FAILED"),
-	)
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{delConn("ACTIVE"), failing}, reqAnswer("FAILED"))
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
@@ -310,12 +294,13 @@ func TestDeleteRequestFailed(t *testing.T) {
 }
 
 func TestDeleteTimeoutMessage(t *testing.T) {
-	srv, c := delSetup(t, []scyllatest.Response{delConn("ACTIVE"), delConn("DELETING")}, reqAnswer("IN_PROGRESS"))
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(4, cancel))
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
+		[]scyllatest.Response{delConn("ACTIVE"), delConn("DELETING")},
+		reqAnswer("IN_PROGRESS"),
+	)
+	ctx := deadlineAfter(t, c, 4)
 
 	err := privateconn.Delete(ctx, c, plKind, 3, 12)
 
@@ -331,12 +316,8 @@ func TestDeleteTimeoutMessageWithReasonAndWithoutRequest(t *testing.T) {
 	failing := connWith("DELETING", map[string]any{}, map[string]any{"code": "080024", "message": "m"})
 	// The connection is DELETING already, so no delete is sent and no
 	// request exists.
-	srv, c := delSetup(t, []scyllatest.Response{failing})
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(2, cancel))
+	srv, c := writeSetup(t, http.MethodDelete, []scyllatest.Response{failing})
+	ctx := deadlineAfter(t, c, 2)
 
 	err := privateconn.Delete(ctx, c, plKind, 3, 12)
 
@@ -349,15 +330,13 @@ func TestDeleteTimeoutMessageWithReasonAndWithoutRequest(t *testing.T) {
 }
 
 func TestDeleteTimeoutMessageWithUnreadRequest(t *testing.T) {
-	srv, c := delSetup(t,
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
 		[]scyllatest.Response{delConn("ACTIVE"), delConn("DELETING")},
 		apiError("UNKNOWN_ERROR"),
 	)
-	c.PollInterval = time.Hour
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	scyllatest.CancelOnResponse(c, cancelAfter(4, cancel))
+	ctx := deadlineAfter(t, c, 4)
 
 	err := privateconn.Delete(ctx, c, plKind, 3, 12)
 
@@ -370,7 +349,9 @@ func TestDeleteTimeoutMessageWithUnreadRequest(t *testing.T) {
 }
 
 func TestDeleteUnclearEnd(t *testing.T) {
-	srv, c := delSetup(t,
+	srv, c := writeSetup(
+		t,
+		http.MethodDelete,
 		[]scyllatest.Response{delConn("ACTIVE"), delConn("ACTIVE")},
 		reqAnswer("COMPLETED"),
 	)

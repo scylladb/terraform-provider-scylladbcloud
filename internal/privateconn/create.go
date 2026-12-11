@@ -142,8 +142,8 @@ func (l *lookup) once(ctx context.Context) {
 // until looks every c.PollInterval until it finds a candidate, the time
 // limit passes or ctx ends.
 func (l *lookup) until(ctx context.Context, limit time.Duration) {
-	deadline := time.NewTimer(limit)
-	defer deadline.Stop()
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 
 	t := time.NewTicker(l.c.PollInterval)
 	defer t.Stop()
@@ -156,8 +156,6 @@ func (l *lookup) until(ctx context.Context, limit time.Duration) {
 
 		select {
 		case <-ctx.Done():
-			return
-		case <-deadline.C:
 			return
 		case <-t.C:
 		}
