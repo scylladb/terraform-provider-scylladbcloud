@@ -1,0 +1,7 @@
+```release-note:enhancement
+resource/scylladbcloud_vpc_peering: Update `peer_cidr_blocks` in place for an accepted peering with `allow_cql` true
+```
+
+```release-note:enhancement
+resource/scylladbcloud_vpc_peering: Ignore the order of `peer_cidr_blocks`
+```
