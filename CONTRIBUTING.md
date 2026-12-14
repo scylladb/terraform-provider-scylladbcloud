@@ -134,33 +134,42 @@ the number. Each entry is a fenced block of the form
 `` ```release-note:<type> ``. One file can have more than one block. Use
 one block for each change. Select the type from this table:
 
-| Type | Use it when | Text starts with |
-|---|---|---|
-| `breaking-change` | A configuration that worked fails, or a plan replaces resources | Any word |
-| `new-resource` | The PR adds a resource | Only the name, for example `scylladbcloud_cluster` |
-| `new-data-source` | The PR adds a data source | Only the name |
-| `feature` | A new capability | `Add` |
-| `enhancement` | A new field, a new check or better output of an existing resource | `Add`, `Show`, `Support` or `Validate` |
-| `bug` | The behaviour was wrong | `Fix` |
-| `note` | A deprecation, a supported version or other information | Any word |
+| Type | Use it when |
+|---|---|
+| `breaking-change` | A configuration that worked fails, or a plan replaces resources |
+| `new-resource` | The PR adds a resource. The text is only the name, for example `scylladbcloud_cluster` |
+| `new-data-source` | The PR adds a data source. The text is only the name |
+| `feature` | A new capability |
+| `enhancement` | A new field, a new check or better output of an existing resource |
+| `bug` | The behaviour was wrong |
+| `note` | A deprecation, a supported version or other information |
 
-Release notes must be short, so that users read them. The text of each
-block has these rules:
+Release notes must be short and have the same form, so that users read
+them. The text of each block has these rules:
 
 - It is one line and one sentence, without a period at the end.
 - It starts with `provider:`, `resource/scylladbcloud_<name>:` or
   `data-source/scylladbcloud_<name>:`. The name must have a page in
   `docs/`.
 - The text after the prefix has at most 100 characters.
-- It says what changed for the user. It does not say why or how. The
-  release notes link to the PR, so put the details in the PR description
-  or in the docs.
+- It starts with a verb in the imperative. Use the verb that best says
+  what the user gets now, for example `Show`, `Stop`, `Support` or `Fix`.
+  Use `Fix` only with a concrete symptom, such as an empty value, a crash
+  or a false change in every plan.
+- When it helps, add a condition (`when …`, `for …`), so that users know
+  if the entry concerns them.
+- It does not say why or how. The release notes link to the PR, so put
+  the details in the PR description or in the docs.
 
 Good entries:
 
 ````markdown
 ```release-note:bug
-resource/scylladbcloud_cluster: Fix a replace of a CQL cluster after import
+resource/scylladbcloud_cluster: Show a clear error when you update a cluster that was deleted outside Terraform
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Stop a false `data` change in every plan for an AWS VPC peering
 ```
 
 ```release-note:enhancement
@@ -172,6 +181,10 @@ Bad entries:
 
 ````markdown
 ```release-note:bug
+resource/scylladbcloud_cluster: Fix the error of an update when the cluster was deleted outside Terraform
+```
+
+```release-note:bug
 resource/scylladbcloud_cluster: Importing a CQL cluster no longer causes a replace on the next plan
 ```
 
@@ -180,9 +193,13 @@ resource/scylladbcloud_cluster: Add `replication_factor`. It defaults to 3, and 
 ```
 ````
 
-The first bad entry does not start with `Fix`. The second has two
-sentences. CI runs `scripts/changelog-check.sh` on the entry of the PR.
-Run it before you push:
+The first bad entry uses `Fix` without a concrete symptom. The second
+does not start with a verb in the imperative. The third has two
+sentences.
+
+CI runs `scripts/changelog-check.sh` on the entry of the PR. It checks
+the prefix, the length, the capital letter, one sentence and the period.
+It does not check the verb. Run it before you push:
 
 ```sh
 scripts/changelog-check.sh .changelog/<PR number>.txt

@@ -27,7 +27,7 @@ error() { # FILE LINE MESSAGE
 
 check_text() { # FILE LINE TYPE TEXT
 	local file=$1 line=$2 type=$3 text=$4
-	local prefix kind name body plain first allowed example
+	local prefix kind name body plain
 
 	case $type in
 	new-resource | new-data-source)
@@ -42,7 +42,7 @@ check_text() { # FILE LINE TYPE TEXT
 	esac
 
 	if [[ ! $text =~ ^(provider|(resource|data-source)/scylladbcloud_([a-z0-9_]+)):\ (.*)$ ]]; then
-		error "$file" "$line" "Start with provider:, resource/scylladbcloud_<name>: or data-source/scylladbcloud_<name>:, for example: resource/scylladbcloud_cluster: Fix …"
+		error "$file" "$line" "Start with provider:, resource/scylladbcloud_<name>: or data-source/scylladbcloud_<name>:, for example: resource/scylladbcloud_cluster: Show …"
 		return
 	fi
 	prefix=${BASH_REMATCH[1]} kind=${BASH_REMATCH[2]} name=${BASH_REMATCH[3]} body=${BASH_REMATCH[4]}
@@ -65,16 +65,7 @@ check_text() { # FILE LINE TYPE TEXT
 		error "$file" "$line" "Remove the period at the end."
 	fi
 
-	first=${body%% *}
-	case $type in
-	bug) allowed="Fix" example="Fix a replace after import" ;;
-	feature) allowed="Add" example="Add import of a cluster by name" ;;
-	enhancement) allowed="Add Show Support Validate" example="Validate \`min_nodes\` at plan" ;;
-	*) allowed="" ;;
-	esac
-	if [ -n "$allowed" ] && [[ " $allowed " != *" $first "* ]]; then
-		error "$file" "$line" "Start the text of a \"$type\" entry with ${allowed// / or }, for example: $prefix: $example"
-	elif [[ ! $first =~ ^[A-Z] ]]; then
+	if [[ ! $body =~ ^[A-Z] ]]; then
 		error "$file" "$line" "Start the text after \"$prefix: \" with a capital letter."
 	fi
 }
