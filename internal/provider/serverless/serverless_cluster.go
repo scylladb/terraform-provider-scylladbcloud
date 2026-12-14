@@ -2,6 +2,8 @@ package serverless
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -136,20 +139,20 @@ func resourceServerlessClusterCreate(ctx context.Context, d *schema.ResourceData
 
 	cr, err := c.CreateCluster(ctx, r)
 	if err != nil {
-		return diag.Errorf("error creating serverless cluster: %s", err)
+		return diagerr.Errorf(err, "Cannot create serverless cluster %q", r.ClusterName)
 	}
 
 	if err := c.AwaitClusterRequest(ctx, cr.ID); err != nil {
-		return diag.Errorf("error waiting for serverless cluster: %s", err)
+		return diagerr.Errorf(err, "Cannot complete the create of serverless cluster %d", cr.ClusterID)
 	}
 
 	cluster, err := c.GetCluster(ctx, cr.ClusterID)
 	if err != nil {
-		return diag.Errorf("error reading serverless cluster: %s", err)
+		return diagerr.Errorf(err, "Cannot read serverless cluster %d", cr.ClusterID)
 	}
 
 	d.SetId(strconv.Itoa(int(cluster.ID)))
-	return diag.FromErr(schemautils.Set(d, "cluster_id", int(cluster.ID)))
+	return diagerr.Internal(schemautils.Set(d, "cluster_id", int(cluster.ID)))
 }
 
 // stopIfDeleted reports whether read must stop because the cluster is
@@ -171,9 +174,9 @@ func stopIfDeleted(d *schema.ResourceData, cl *model.Cluster, err error) bool {
 func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
-	clusterID, err := strconv.ParseInt(d.Id(), 10, 64)
-	if err != nil {
-		return diag.Errorf("error reading id=%q: %s", d.Id(), err)
+	clusterID, diags := diagerr.ParseID(d.Id(), "serverless cluster")
+	if diags != nil {
+		return diags
 	}
 
 	reqs, err := c.ListClusterRequest(
@@ -185,9 +188,10 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 	case stopIfDeleted(d, nil, err):
 		return nil
 	case err != nil:
-		return diag.Errorf("error reading serverless cluster request: %s", err)
+		return diagerr.Errorf(err, "Cannot read the create request of serverless cluster %d", clusterID)
 	case len(reqs) != 1:
-		return diag.Errorf("unexpected number of serverless cluster requests, expected 1, got: %+v", reqs)
+		return diagerr.WithAction(fmt.Errorf("the API sent %d create requests, but a cluster has 1", len(reqs)),
+			diagerr.Support, "Cannot read the create request of serverless cluster %d", clusterID)
 	}
 
 	if reqs[0].Status != "COMPLETED" {
@@ -195,7 +199,7 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 		case stopIfDeleted(d, nil, err):
 			return nil
 		case err != nil:
-			return diag.Errorf("error waiting for serverless cluster: %s", err)
+			return diagerr.Errorf(err, "Cannot complete the create of serverless cluster %d", clusterID)
 		}
 	}
 
@@ -204,30 +208,35 @@ func resourceServerlessClusterRead(ctx context.Context, d *schema.ResourceData, 
 	case stopIfDeleted(d, cluster, err):
 		return nil
 	case err != nil:
-		return diag.Errorf("error reading serverless cluster: %s", err)
+		return diagerr.Errorf(err, "Cannot read serverless cluster %d", clusterID)
 	}
 
 	d.SetId(strconv.Itoa(int(cluster.ID)))
-	return diag.FromErr(schemautils.Set(d, "cluster_id", int(cluster.ID)))
+	return diagerr.Internal(schemautils.Set(d, "cluster_id", int(cluster.ID)))
 }
 
 func resourceServerlessClusterUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	// Scylla Cloud API does not support updating a serverless cluster,
 	// thus the update always fails
-	return diag.Errorf(`updating "scylladbcloud_serverless_cluster" resource is not supported`)
+	return diagerr.WithAction(errors.New("the API cannot change a serverless cluster"),
+		"Change the configuration back, or replace the serverless cluster.",
+		"Cannot update serverless cluster %s", d.Id())
 }
 
 func resourceServerlessClusterDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
-	clusterID, err := strconv.ParseInt(d.Id(), 10, 64)
-	if err != nil {
-		return diag.Errorf("error reading id=%q: %s", d.Id(), err)
+	clusterID, diags := diagerr.ParseID(d.Id(), "serverless cluster")
+	if diags != nil {
+		return diags
 	}
+
+	const failed = "Cannot delete serverless cluster %d"
 
 	name, ok := d.GetOk("name")
 	if !ok {
-		return diag.Errorf("unable to read serverless cluster name from state file")
+		return diagerr.WithAction(errors.New("the state has no cluster name, and the API needs it to delete the cluster"),
+			"Run terraform refresh. Then try again.", failed, clusterID)
 	}
 
 	r, err := c.DeleteCluster(ctx, clusterID, name.(string), 0)
@@ -237,11 +246,11 @@ func resourceServerlessClusterDelete(ctx context.Context, d *schema.ResourceData
 		if scylla.IsDeletedErr(err) {
 			return nil
 		}
-		return diag.Errorf("error deleting serverlessCluster: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	if !strings.EqualFold(r.Status, "QUEUED") && !strings.EqualFold(r.Status, "IN_PROGRESS") && !strings.EqualFold(r.Status, "COMPLETED") {
-		return diag.Errorf("delete request failure, cluster request id: %d", r.ID)
+		return diagerr.WithAction(fmt.Errorf("delete request %d has status %s", r.ID, r.Status), diagerr.Retry, failed, clusterID)
 	}
 
 	return nil

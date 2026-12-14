@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
@@ -81,7 +82,12 @@ func TestServerlessReadOfDeletedCluster(t *testing.T) {
 		}},
 		{name: "API error", serve: func(srv *scyllatest.Server) {
 			srv.Fail(http.MethodGet, requestsPath, http.StatusInternalServerError, "040023")
-		}, wantErr: "error reading serverless cluster request"},
+		}, wantErr: "Cannot read the create request of serverless cluster 3\nAPI error 040023"},
+		// The error must not show the requests as Go structs.
+		{name: "many create requests", serve: func(srv *scyllatest.Server) {
+			srv.Reply(http.MethodGet, requestsPath, append(completed, model.ClusterRequest{ID: 12, ClusterID: 3}))
+		}, wantErr: "Cannot read the create request of serverless cluster 3\n" +
+			"the API sent 2 create requests, but a cluster has 1\n\n" + diagerr.Support},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -92,8 +98,8 @@ func TestServerlessReadOfDeletedCluster(t *testing.T) {
 				providertest.State("3", map[string]string{"name": "test"}))
 
 			if tt.wantErr != "" {
-				require.True(t, diags.HasError())
-				require.Contains(t, diags[0].Summary, tt.wantErr)
+				require.Len(t, diags, 1)
+				require.Contains(t, diags[0].Summary+"\n"+diags[0].Detail, tt.wantErr)
 				return
 			}
 			require.False(t, diags.HasError(), "%v", diags)

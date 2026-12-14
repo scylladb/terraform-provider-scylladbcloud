@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 )
 
@@ -83,7 +84,7 @@ func requireMetadataCRUD[F ~func(context.Context, *schema.ResourceData, any) dia
 	}
 	return func(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 		if err := checkMetadata(meta); err != nil {
-			return diag.FromErr(err)
+			return diagerr.Errorf(diagerr.Config(err), "The provider has no deployment metadata")
 		}
 		return f(ctx, d, meta)
 	}

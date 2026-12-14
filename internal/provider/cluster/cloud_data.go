@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
@@ -81,7 +82,7 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 	}
 	cd.instances, err = c.ListCloudProviderInstancesPerRegion(ctx, cd.provider.CloudProvider.ID, cd.region.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list cloud provider instances for region %q: %w", region, err)
+		return nil, fmt.Errorf("cannot read the node types of region %s: %w", region, err)
 	}
 
 	if known("scaling") {
@@ -99,7 +100,7 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 				return nil, err
 			}
 		} else if cd.scaling != nil && (nodeTypeOK || diskSizeOK) {
-			return nil, fmt.Errorf(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`)
+			return nil, diagerr.Config(errors.New(`"node_type" and "node_disk_size" are not supported when the "scaling" block is configured`))
 		}
 	}
 
@@ -122,14 +123,14 @@ func lookupCloud(meta *scylla.Cloudmeta, cloud string) (*scylla.CloudProvider, e
 	if p := meta.ProviderByName(cloud); p != nil {
 		return p, nil
 	}
-	return nil, fmt.Errorf(`unrecognized value %q for "cloud" attribute`, cloud)
+	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "cloud" attribute`, cloud))
 }
 
 func lookupRegion(p *scylla.CloudProvider, region string) (*model.CloudProviderRegion, error) {
 	if r := p.RegionByName(region); r != nil {
 		return r, nil
 	}
-	return nil, fmt.Errorf(`unrecognized value %q for "region" attribute`, region)
+	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "region" attribute`, region))
 }
 
 // lookupNodeType finds the instance of a Standard cluster in the instances of
@@ -139,36 +140,36 @@ func lookupNodeType(p *scylla.CloudProvider, instances []model.CloudProviderInst
 		if i := p.InstanceByNameAndDiskSizeFromInstances(nodeType, diskSize, instances); i != nil {
 			return i, nil
 		}
-		return nil, fmt.Errorf(
+		return nil, diagerr.Config(fmt.Errorf(
 			`unrecognized value combination: %q for "node_type" and %d for "node_disk_size" attributes`,
 			nodeType, diskSize,
-		)
+		))
 	}
 	if i := p.InstanceByNameFromInstances(nodeType, instances); i != nil {
 		return i, nil
 	}
-	return nil, fmt.Errorf(`unsupported node_type %q in region %s`, nodeType, region)
+	return nil, diagerr.Config(fmt.Errorf(`unsupported node_type %q in region %s`, nodeType, region))
 }
 
 func lookupInstanceFamily(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, family string) error {
 	if i := p.InstanceByFamilyNameFromInstances(family, instances); i != nil {
 		return nil
 	}
-	return fmt.Errorf("unsupported scaling instance_family %q in region %s", family, region)
+	return diagerr.Config(fmt.Errorf("unsupported scaling instance_family %q in region %s", family, region))
 }
 
 func lookupInstanceType(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, instanceType string) (*model.CloudProviderInstance, error) {
 	if i := p.InstanceByNameFromInstances(instanceType, instances); i != nil {
 		return i, nil
 	}
-	return nil, fmt.Errorf("unsupported scaling instance_type %q in region %s", instanceType, region)
+	return nil, diagerr.Config(fmt.Errorf("unsupported scaling instance_type %q in region %s", instanceType, region))
 }
 
 func lookupVersion(meta *scylla.Cloudmeta, version string) (*model.ScyllaVersion, error) {
 	if v := meta.VersionByName(version); v != nil {
 		return v, nil
 	}
-	return nil, fmt.Errorf(`unrecognized value %q for "scylla_version" attribute`, version)
+	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "scylla_version" attribute`, version))
 }
 
 // cloudAccountID returns the cloud account that gets the cluster: the BYOA
@@ -180,15 +181,12 @@ func cloudAccountID(ctx context.Context, c *scylla.Client, p *scylla.CloudProvid
 
 	accounts, err := c.ListCloudAccounts(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("failed to list cloud accounts: %w", err)
+		return 0, fmt.Errorf("cannot read the cloud accounts: %w", err)
 	}
 
 	ca := model.FindScyllaCloudAccount(accounts, p.CloudProvider.ID)
 	if ca == nil {
-		return 0, fmt.Errorf(
-			"no active Scylla-owned cloud account found for cloud provider %q (ID %d)",
-			p.CloudProvider.Name, p.CloudProvider.ID,
-		)
+		return 0, fmt.Errorf("ScyllaDB Cloud has no active cloud account of its own for %s", p.CloudProvider.Name)
 	}
 	return ca.ID, nil
 }
@@ -207,7 +205,7 @@ func sortedStrings(s *schema.Set) []string {
 // checks in validateConfiguredAvailabilityZones.
 func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAccountID, regionID int64, azIDs []string) error {
 	if len(azIDs) < 1 {
-		return errors.New("at least 1 availability zone ID is required")
+		return diagerr.Config(errors.New("at least 1 availability zone ID is required"))
 	}
 
 	// Check for duplicate AZ IDs.
@@ -221,13 +219,13 @@ func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAcc
 		}
 	}
 	if len(duplicates) > 0 {
-		return fmt.Errorf("duplicate availability zone IDs are not allowed: %v", duplicates)
+		return diagerr.Config(fmt.Errorf("duplicate availability zone IDs are not allowed: %v", duplicates))
 	}
 
 	// Validate available AZ IDs.
 	availableAZs, err := c.ListAvailabilityZoneIDs(ctx, cloudAccountID, regionID)
 	if err != nil {
-		return fmt.Errorf("failed to list availability zones for region: %w", err)
+		return fmt.Errorf("cannot read the availability zones of the region: %w", err)
 	}
 
 	availableSet := make(map[string]struct{}, len(availableAZs))
@@ -243,11 +241,11 @@ func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAcc
 	}
 
 	if len(invalidAZs) > 0 {
-		return fmt.Errorf(
+		return diagerr.Config(fmt.Errorf(
 			"invalid availability zone IDs %v; available AZ IDs for this region are: %v",
 			invalidAZs,
 			availableAZs,
-		)
+		))
 	}
 
 	return nil

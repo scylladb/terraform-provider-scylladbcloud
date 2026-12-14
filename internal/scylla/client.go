@@ -222,7 +222,7 @@ func (c *Client) call(ctx context.Context, method, path string, reqBody, resType
 	if err := d.Decode(&data); err != nil {
 		traceResponse(ctx, "failed to unmarshal data: "+err.Error(), resp, logBody(buf.Bytes()), err)
 
-		err = makeError("failed to unmarshal data: "+err.Error(), c.ErrCodes, resp)
+		err = makeError("the provider cannot read the API reply: "+err.Error(), c.ErrCodes, resp)
 
 		return err
 	}

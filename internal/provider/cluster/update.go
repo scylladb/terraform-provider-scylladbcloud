@@ -3,6 +3,7 @@ package cluster
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -73,7 +75,7 @@ func keepOldValues(d *schema.ResourceData, steps []clusterUpdateStep) diag.Diagn
 	for _, step := range steps {
 		for _, field := range step.fields {
 			if old, _ := d.GetChange(field); d.HasChange(field) {
-				diags = append(diags, diag.FromErr(schemautils.Set(d, field, old))...)
+				diags = append(diags, diagerr.Internal(schemautils.Set(d, field, old))...)
 			}
 		}
 	}
@@ -109,7 +111,9 @@ func clusterDeletedDiag(clusterID int64, err error) diag.Diagnostics {
 	if scylla.ClusterDeleteStateOf(nil, err) == scylla.ClusterNotDeleted {
 		return nil
 	}
-	return diag.Errorf("cluster %d was deleted outside Terraform, or its delete is in progress", clusterID)
+	return diagerr.WithAction(nil, "Run terraform refresh. The refresh removes a deleted cluster from the state. "+
+		"If the delete is in progress, wait until it ends.",
+		"Cluster %d was deleted outside Terraform, or its delete is in progress", clusterID)
 }
 
 // updateName renames the cluster. The API refuses to rename a cluster that is
@@ -124,10 +128,11 @@ func clusterDeletedDiag(clusterID int64, err error) diag.Diagnostics {
 func updateName(ctx context.Context, d *schema.ResourceData, c *scylla.Client) diag.Diagnostics {
 	oldName, newName := d.GetChange("name")
 	keepName := func(diags diag.Diagnostics) diag.Diagnostics {
-		return append(diags, diag.FromErr(schemautils.Set(d, "name", oldName))...)
+		return append(diags, diagerr.Internal(schemautils.Set(d, "name", oldName))...)
 	}
+	const renameFailed = "Cannot rename cluster %d to %q"
 
-	clusterID, diags := parseClusterID(d)
+	clusterID, diags := diagerr.ParseID(d.Id(), "cluster")
 	if diags != nil {
 		return keepName(diags)
 	}
@@ -137,7 +142,7 @@ func updateName(ctx context.Context, d *schema.ResourceData, c *scylla.Client) d
 		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
 			return keepName(diags)
 		}
-		failed := diag.Errorf("failed to rename cluster %d to %q: %s", clusterID, newName, err)
+		failed := diagerr.Errorf(err, renameFailed, clusterID, newName)
 		if scylla.MayHaveRun(err) && !scylla.IsRenameRefusedErr(err) {
 			return failed
 		}
@@ -146,10 +151,10 @@ func updateName(ctx context.Context, d *schema.ResourceData, c *scylla.Client) d
 
 	end, err := c.WaitClusterRequestEnd(ctx, r.ID)
 	if err != nil {
-		return diag.Errorf("failed waiting for the rename request %d of cluster %d: %s", r.ID, clusterID, err)
+		return diagerr.Errorf(err, renameFailed, clusterID, newName)
 	}
 	if err := end.Err(); err != nil {
-		return keepName(diag.Errorf("failed to rename cluster %d to %q: %s", clusterID, newName, err))
+		return keepName(diagerr.Errorf(err, renameFailed, clusterID, newName))
 	}
 	return nil
 }
@@ -188,10 +193,11 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 	// are stored as usual: for example, backup_retention_days changes only in
 	// the state, and the delete reads it from there.
 	keepMinNodes := func(diags diag.Diagnostics) diag.Diagnostics {
-		return append(diags, diag.FromErr(schemautils.Set(d, "min_nodes", oldMinNodes))...)
+		return append(diags, diagerr.Internal(schemautils.Set(d, "min_nodes", oldMinNodes))...)
 	}
+	const resizeFailed = "Cannot resize cluster %d to %d nodes"
 
-	clusterID, diags := parseClusterID(d)
+	clusterID, diags := diagerr.ParseID(d.Id(), "cluster")
 	if diags != nil {
 		return keepMinNodes(diags)
 	}
@@ -207,11 +213,11 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
 			return keepMinNodes(diags)
 		}
-		return keepMinNodes(diag.Errorf("failed to get the cluster with ID %d: %s", clusterID, err))
+		return keepMinNodes(diagerr.Errorf(err, resizeFailed, clusterID, newMinNodes))
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return keepMinNodes(diag.Errorf("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n))
+		return keepMinNodes(datacenterCountDiag(cluster.ID, n))
 	}
 
 	// Resize will fail if there is any ongoing cluster request.
@@ -219,7 +225,7 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
 			return keepMinNodes(diags)
 		}
-		return keepMinNodes(diag.Errorf("failed waiting for no in-progress cluster requests for cluster %d: %s", cluster.ID, err))
+		return keepMinNodes(diagerr.Errorf(err, resizeFailed, clusterID, newMinNodes))
 	}
 
 	// Re-fetch the cluster to get the current node count after waiting,
@@ -229,7 +235,7 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
 			return keepMinNodes(diags)
 		}
-		return keepMinNodes(diag.Errorf("failed to get the cluster with ID %d: %s", clusterID, err))
+		return keepMinNodes(diagerr.Errorf(err, resizeFailed, clusterID, newMinNodes))
 	}
 
 	// The read keeps min_nodes from the state while the datacenter has no
@@ -256,7 +262,7 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 	// close the request that waits.
 	pending, err := supportResize(ctx, scyllaClient, cluster.ID, cluster.Datacenter.ID, newMinNodes)
 	if err != nil {
-		return keepMinNodes(diag.Errorf("failed to list the resize requests of cluster %d: %s", cluster.ID, err))
+		return keepMinNodes(diagerr.Errorf(err, resizeFailed, clusterID, newMinNodes))
 	}
 	if pending != nil {
 		return keepMinNodes(supportResizeDiag(cluster.ID, *pending, oldMinNodes))
@@ -280,15 +286,12 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 		newMinNodes,
 	)
 	if err != nil {
-		return diag.Errorf("error resizing cluster: %s", err)
+		return diagerr.Errorf(err, resizeFailed, clusterID, newMinNodes)
 	}
 
 	r, err := scyllaClient.WaitClusterRequestEnd(ctx, resizeRequest.ID)
 	if err != nil {
-		return diag.Errorf(
-			"failed waiting for the cluster resize with ID %d for the cluster %d: %s",
-			resizeRequest.ID, cluster.ID, err,
-		)
+		return diagerr.Errorf(err, resizeFailed, clusterID, newMinNodes)
 	}
 
 	if r.Completed() {
@@ -348,44 +351,49 @@ func supportResizeDiag(clusterID int64, r model.ClusterRequest, oldMinNodes int)
 }
 
 func updateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *scylla.Client) diag.Diagnostics {
-	clusterID, diags := parseClusterID(d)
+	clusterID, diags := diagerr.ParseID(d.Id(), "cluster")
 	if diags != nil {
 		return diags
 	}
+
+	const failed = "Cannot change the scaling policy of cluster %d"
 
 	cluster, err := scyllaClient.GetCluster(ctx, clusterID)
 	if err != nil {
 		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
 			return diags
 		}
-		return diag.Errorf("failed to get the cluster with ID %d: %s", clusterID, err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return diag.Errorf("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
+		return datacenterCountDiag(cluster.ID, n)
 	}
 
 	instances, err := scyllaClient.ListCloudProviderInstancesPerRegion(ctx, cluster.CloudProviderID, cluster.Region.ID)
 	if err != nil {
-		return diag.Errorf("failed to list cloud provider instances: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	cloudProvider := scyllaClient.Meta.ProviderByID(cluster.CloudProviderID)
 	if cloudProvider == nil {
-		return diag.Errorf("unexpected cloud provider %d for cluster %d", cluster.CloudProviderID, cluster.ID)
+		return diagerr.WithAction(fmt.Errorf("the provider does not know cloud provider ID %d of the cluster", cluster.CloudProviderID),
+			diagerr.Support, failed, clusterID)
 	}
 
 	desiredScaling, err := expandScaling(d.Get("scaling"), cluster.Region.ExternalID, instances, cloudProvider)
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 	if desiredScaling == nil {
-		return diag.Errorf("scaling block must be configured for scaling updates")
+		return diagerr.WithAction(nil, `Add the "scaling" block to the configuration, or replace the cluster.`,
+			`Cannot remove the "scaling" block of cluster %d`, clusterID)
 	}
 	remoteScaling := cluster.Datacenters[0].Scaling
 
 	if !hasScaling(cluster) {
-		return diag.Errorf("scaling updates are supported only for X Cloud clusters")
+		return diagerr.WithAction(errors.New("only an X Cloud cluster has a scaling policy"),
+			`Remove the "scaling" block from the configuration, or replace the cluster.`, failed, clusterID)
 	}
 
 	if isScalingEqual(desiredScaling, remoteScaling) {
@@ -394,15 +402,15 @@ func updateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *sc
 
 	request, err := scyllaClient.UpdateDcScalingPolicy(ctx, cluster.ID, cluster.Datacenter.ID, desiredScaling)
 	if err != nil {
-		return diag.Errorf("failed to update cluster scaling: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	if request == nil || request.ID == 0 {
-		return diag.Errorf("failed to update cluster scaling: missing cluster request ID in response")
+		return diagerr.WithAction(errors.New("the API reply has no cluster request ID"), diagerr.Support, failed, clusterID)
 	}
 
 	if err := scyllaClient.AwaitClusterRequest(ctx, request.ID); err != nil {
-		return diag.Errorf("failed waiting for scaling update request %d for cluster %d: %s", request.ID, cluster.ID, err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	return nil

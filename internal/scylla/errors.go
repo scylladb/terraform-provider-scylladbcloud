@@ -132,12 +132,17 @@ func makeError(text string, errCodes map[string]string, r *http.Response) *APIEr
 		err.Code = text
 		err.Message = errCodes[text]
 		if err.Message == "" {
-			err.Message = "The provider has no message for this error code. Contact ScyllaDB Cloud support and give the error code"
+			err.Message = "The provider has no message for this error code"
 		}
 	}
 	return err
 }
 
+// Error returns the error code and the message. The trace log has the
+// request method, the path and the HTTP status.
 func (err *APIError) Error() string {
-	return fmt.Sprintf("Error %q: %s (http status %d, method %s url %q)", err.Code, err.Message, err.StatusCode, err.Method, err.URL)
+	if err.Code == "" {
+		return "API error: " + err.Message
+	}
+	return fmt.Sprintf("API error %s: %s", err.Code, err.Message)
 }

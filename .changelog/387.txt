@@ -1,0 +1,7 @@
+```release-note:enhancement
+provider: Show in each error what failed, the resource ID, the API error and what you can do
+```
+
+```release-note:note
+provider: API errors now read `API error <code>: <message>`, so scripts that match old texts must change
+```

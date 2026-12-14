@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -19,30 +20,27 @@ import (
 // may have made the cluster, it looks for a cluster with the same name and
 // tells the user how to import it.
 func createErrorDiags(ctx context.Context, c *scylla.Client, name string, err error) diag.Diagnostics {
-	d := diag.Diagnostic{
-		Severity: diag.Error,
-		Summary:  fmt.Sprintf("failed to create a cluster request: %s", err),
-	}
+	const summary = "Cannot create cluster %q"
 	if !scylla.MayHaveRun(err) {
-		return diag.Diagnostics{d}
+		return diagerr.Errorf(err, summary, name)
 	}
 
-	d.Detail = fmt.Sprintf("The API may have created cluster %q. Look for it in ScyllaDB Cloud before you apply again.", name)
+	action := fmt.Sprintf("The API may have created cluster %q. Look for it in ScyllaDB Cloud before you apply again.", name)
 
 	clusters, _, lerr := c.ListClusters(ctx)
 	if lerr != nil {
 		tflog.Warn(ctx, "failed to list clusters after a create error", map[string]interface{}{"error": lerr.Error()})
-		return diag.Diagnostics{d}
+		return diagerr.WithAction(err, action, summary, name)
 	}
 	for _, cl := range clusters {
 		if cl.ClusterName == name && !strings.EqualFold(cl.Status, "DELETED") {
-			d.Detail = fmt.Sprintf("The API may have created cluster %q: a cluster with this name has ID %d. "+
+			action = fmt.Sprintf("The API may have created cluster %q: a cluster with this name has ID %d. "+
 				"If Terraform created it, import it with \"terraform import <resource address> %d\". "+
-				"Otherwise, delete it or change the name in the configuration.", name, cl.ID, cl.ID)
+				"If not, delete it or change the name in the configuration.", name, cl.ID, cl.ID)
 			break
 		}
 	}
-	return diag.Diagnostics{d}
+	return diagerr.WithAction(err, action, summary, name)
 }
 
 func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -80,7 +78,7 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 	if !cidrOK {
 		cidr = "172.31.0.0/16"
 		if err := schemautils.Set(d, "cidr_block", cidr); err != nil {
-			return diag.FromErr(err)
+			return diagerr.Internal(err)
 		}
 	}
 
@@ -88,7 +86,7 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 
 	cd, err := resolveCloudData(ctx, scyllaClient, d)
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.Errorf(err, "Cannot create cluster %q", clusterCreateRequest.ClusterName)
 	}
 	cloudProvider, instances := cd.provider, cd.instances
 	clusterCreateRequest.CloudProviderID = cloudProvider.CloudProvider.ID
@@ -103,7 +101,7 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 
 	clusterCreateRequest.EncryptionAtRest, err = expandEncryptionAtRest(d.Get("cloud").(string), d.Get("encryption_at_rest"))
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.Errorf(err, "Cannot create cluster %q", clusterCreateRequest.ClusterName)
 	}
 
 	cr, err := scyllaClient.CreateCluster(ctx, clusterCreateRequest)
@@ -116,31 +114,31 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 	d.SetId(strconv.FormatInt(cr.ClusterID, 10))
 
 	if err := schemautils.Set(d, "request_id", cr.ID); err != nil {
-		return diag.FromErr(err)
+		return diagerr.Internal(err)
 	}
 
 	if err := scyllaClient.AwaitClusterRequest(ctx, cr.ID); err != nil {
-		return diag.Errorf("failed to wait for request %d creating cluster %d: %s", cr.ID, cr.ClusterID, err)
+		return diagerr.Errorf(err, "Cannot complete the create of cluster %d", cr.ClusterID)
 	}
 
 	cluster, err := scyllaClient.GetCluster(ctx, cr.ClusterID)
 	if err != nil {
-		return diag.Errorf("failed to read cluster %d: %s", cr.ClusterID, err)
+		return diagerr.Errorf(err, "Cannot read cluster %d", cr.ClusterID)
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return diag.Errorf("clusters without datacenter or multi-datacenter clusters are not currently supported (found %d datacenters)", n)
+		return datacenterCountDiag(cluster.ID, n)
 	}
 
 	instance, err := standardInstance(cluster, instances, cloudProvider)
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.WithAction(err, diagerr.Support, "Cannot read cluster %d", cluster.ID)
 	}
 	caCert, warns := fetchCACertificate(ctx, scyllaClient, cluster.ID, "")
 
 	err = setClusterKVs(d, cluster, cloudProvider.CloudProvider.Name, instance, caCert, instances, cloudProvider)
 	if err != nil {
-		return append(warns, diag.Errorf("failed to set cluster values for cluster %d: %s", cluster.ID, err)...)
+		return append(warns, diagerr.Internal(err)...)
 	}
 
 	return warns
@@ -154,7 +152,7 @@ const failedCreateStatus = "CREATE_FAILED"
 // without an error, so that plan and destroy still work.
 func failedCreateDiags(ctx context.Context, c *scylla.Client, d *schema.ResourceData, r model.ClusterRequest) diag.Diagnostics {
 	if err := schemautils.Set(d, "status", failedCreateStatus); err != nil {
-		return diag.FromErr(err)
+		return diagerr.Internal(err)
 	}
 	diags := diag.Diagnostics{{
 		Severity: diag.Warning,
@@ -167,7 +165,7 @@ func failedCreateDiags(ctx context.Context, c *scylla.Client, d *schema.Resource
 	// Without it, a later destroy fails, so the refresh fails now.
 	if d.Get("name").(string) == "" {
 		if err := setFailedClusterName(ctx, c, d, r.ClusterID); err != nil {
-			return append(diags, diag.Errorf("failed to read the name of cluster %d: %s", r.ClusterID, err)...)
+			return append(diags, diagerr.Errorf(err, "Cannot read the name of cluster %d", r.ClusterID)...)
 		}
 	}
 	return diags

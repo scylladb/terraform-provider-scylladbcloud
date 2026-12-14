@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
@@ -77,7 +78,11 @@ func TestStackErrors(t *testing.T) {
 		token   string
 		wantErr string
 	}{
-		{name: "token without secret", token: stackID, wantErr: "failed to create stack: invalid token format"},
+		{
+			name:    "token without secret",
+			token:   stackID,
+			wantErr: "the provider token is not in the format \"<stack ID>:<stack secret>\"\n\n" + diagerr.Configure,
+		},
 		{name: "API rejects the event", token: stackID + ":" + stackSecret, wantErr: "unexpected status code 401"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -89,7 +94,8 @@ func TestStackErrors(t *testing.T) {
 				map[string]any{"attributes": map[string]any{"network": "a"}})
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cannot create the stack", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 			require.Nil(t, state)
 		})
 	}

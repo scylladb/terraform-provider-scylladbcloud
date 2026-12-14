@@ -2,10 +2,12 @@ package serverless
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 
@@ -51,9 +53,11 @@ func dataSourceServerlessBundleRead(ctx context.Context, d *schema.ResourceData,
 		clusterID = int64(d.Get("cluster_id").(int))
 	)
 
+	const failed = "Cannot read the connection bundle of serverless cluster %d"
+
 	bundle, err := c.Bundle(ctx, clusterID)
 	if err != nil {
-		return diag.Errorf("error reading connection bundle: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	var resource struct {
@@ -61,13 +65,14 @@ func dataSourceServerlessBundleRead(ctx context.Context, d *schema.ResourceData,
 	}
 
 	if err := yaml.Unmarshal(bundle, &resource); err != nil {
-		return diag.Errorf("error parsing connection bundle: %s", err)
+		return diagerr.WithAction(fmt.Errorf("the bundle is not valid YAML: %w", err), diagerr.Support, failed, clusterID)
 	}
 
 	if want := "CQLConnectionConfig"; !strings.EqualFold(resource.Kind, want) {
-		return diag.Errorf("unexpected connection bundle type: got %q, want %q", resource.Kind, want)
+		return diagerr.WithAction(fmt.Errorf("the bundle has kind %q, but the provider expects %q", resource.Kind, want),
+			diagerr.Support, failed, clusterID)
 	}
 
 	d.SetId(strconv.Itoa(int(clusterID)))
-	return diag.FromErr(schemautils.Set(d, "connection_bundle", string(bundle)))
+	return diagerr.Internal(schemautils.Set(d, "connection_bundle", string(bundle)))
 }

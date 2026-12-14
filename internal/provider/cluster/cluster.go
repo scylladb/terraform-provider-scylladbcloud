@@ -2,9 +2,10 @@ package cluster
 
 import (
 	"context"
-	"strconv"
+	"errors"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -379,29 +380,22 @@ func ResourceCluster() *schema.Resource {
 func resourceClusterDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*scylla.Client)
 
-	clusterID, diags := parseClusterID(d)
+	clusterID, diags := diagerr.ParseID(d.Id(), "cluster")
 	if diags != nil {
 		return diags
 	}
 
 	name, ok := d.GetOk("name")
 	if !ok {
-		return diag.Errorf("failed to read the cluster name from the resource")
+		return diagerr.WithAction(errors.New("the state has no cluster name, and the API needs it to delete the cluster"),
+			"Run terraform refresh. Then try again.", "Cannot delete cluster %d", clusterID)
 	}
 
 	backupRetentionDays := d.Get("backup_retention_days").(int)
 
 	if err := c.DeleteClusterAndWait(ctx, clusterID, name.(string), backupRetentionDays); err != nil {
-		return diag.Errorf("failed to delete the cluster: %s", err)
+		return diagerr.Errorf(err, "Cannot delete cluster %d", clusterID)
 	}
 
 	return nil
-}
-
-func parseClusterID(d *schema.ResourceData) (int64, diag.Diagnostics) {
-	clusterID, err := strconv.ParseInt(d.Id(), 10, 64)
-	if err != nil {
-		return 0, diag.Errorf("failed to parse a cluster ID %q: %s", d.Id(), err)
-	}
-	return clusterID, nil
 }

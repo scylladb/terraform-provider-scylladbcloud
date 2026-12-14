@@ -2,6 +2,7 @@ package cqlauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -85,24 +87,26 @@ func dataSourceCQLAuthRead(ctx context.Context, d *schema.ResourceData, meta int
 		dns       = d.Get("dns").(bool)
 	)
 
+	const failed = "Cannot read the connection details of cluster %d"
+
 	cluster, err := c.GetCluster(ctx, clusterID)
 	if err != nil {
-		return diag.Errorf("error reading cluster: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	conn, err := c.Connect(ctx, clusterID)
 	if err != nil {
-		return diag.Errorf("error reading connection details: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	dc, err := getConnectionDCByName(conn, dcName)
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	seeds, err := getSeeds(dns, dc, conn)
 	if err != nil {
-		return diag.FromErr(err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	d.SetId(seeds)
@@ -112,26 +116,26 @@ func dataSourceCQLAuthRead(ctx context.Context, d *schema.ResourceData, meta int
 	s.Set("username", conn.Credentials.Username)
 	s.Set("password", conn.Credentials.Password)
 	s.Set("seeds", seeds)
-	return diag.FromErr(s.Err())
+	return diagerr.Internal(s.Err())
 }
 
 func getSeeds(dns bool, dc *model.DatacenterConnection, conn *model.ClusterConnectionInformation) (string, error) {
 	if dns {
 		if len(dc.DNS) == 0 {
-			return "", fmt.Errorf("error reading %q datacenter dns: not found", dc.Name)
+			return "", diagerr.Config(fmt.Errorf(`the API sent no DNS names for datacenter %q: set "dns" to false to get the IP addresses`, dc.Name))
 		}
 
 		return strings.Join(dc.DNS, ","), nil
 	}
 	if strings.EqualFold(conn.BroadcastType, "PRIVATE") {
 		if len(dc.PrivateIP) == 0 {
-			return "", fmt.Errorf("error reading %q datacenter private ip: not found", dc.Name)
+			return "", fmt.Errorf("the API sent no private IP addresses for datacenter %q", dc.Name)
 		}
 
 		return strings.Join(dc.PrivateIP, ","), nil
 	}
 	if len(dc.PublicIP) == 0 {
-		return "", fmt.Errorf("error reading %q datacenter public ip: not found", dc.Name)
+		return "", fmt.Errorf("the API sent no public IP addresses for datacenter %q", dc.Name)
 	}
 
 	return strings.Join(dc.PublicIP, ","), nil
@@ -139,7 +143,7 @@ func getSeeds(dns bool, dc *model.DatacenterConnection, conn *model.ClusterConne
 
 func getConnectionDCByName(conn *model.ClusterConnectionInformation, dcName string) (*model.DatacenterConnection, error) {
 	if len(conn.Datacenters) == 0 {
-		return nil, fmt.Errorf("error reading datacenter connections: not found")
+		return nil, errors.New("the API sent no datacenters for the cluster")
 	}
 
 	if dcName == "" {
@@ -151,5 +155,5 @@ func getConnectionDCByName(conn *model.ClusterConnectionInformation, dcName stri
 			return &connDC, nil
 		}
 	}
-	return nil, fmt.Errorf("error looking up datacenter: not found")
+	return nil, diagerr.Config(fmt.Errorf("the cluster has no datacenter %q", dcName))
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
@@ -81,16 +82,20 @@ func TestCreateKeepsIDWhenALaterStepFails(t *testing.T) {
 		stopInWait bool // the context ends during the wait, as at the create timeout
 		wantErr    string
 	}{
-		{name: "request fails", final: "FAILED", wantErr: "cluster request ID 9 failed (CREATE_CLUSTER at 30%): Not enough capacity"},
-		// The context can end in a poll or between polls, so only the prefix is fixed.
-		{name: "wait is stopped", final: "QUEUED", stopInWait: true, wantErr: "failed to wait for request 9 creating cluster 3"},
+		{
+			name:    "request fails",
+			final:   "FAILED",
+			wantErr: "Cannot complete the create of cluster 3\ncluster request ID 9 failed (CREATE_CLUSTER at 30%): Not enough capacity\n\n" + diagerr.Retry,
+		},
+		// The context can end in a poll or between polls, so only the summary is fixed.
+		{name: "wait is stopped", final: "QUEUED", stopInWait: true, wantErr: "Cannot complete the create of cluster 3\n"},
 		{
 			name:  "cluster read fails",
 			final: "COMPLETED",
 			setup: func(srv *scyllatest.Server) {
 				srv.Fail(http.MethodGet, "/account/1/cluster/3", http.StatusInternalServerError, "Internal Server Error")
 			},
-			wantErr: "failed to read cluster 3",
+			wantErr: "Cannot read cluster 3\nAPI error: Internal Server Error\n\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,7 +123,7 @@ func TestCreateKeepsIDWhenALaterStepFails(t *testing.T) {
 			diags := resourceClusterCreate(ctx, d, c)
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diagSummaries(diags), tt.wantErr)
+			require.Contains(t, diagText(diags), tt.wantErr)
 			require.Equal(t, "3", d.Id())
 			require.Equal(t, testRequestID, d.Get("request_id"))
 		})
@@ -179,9 +184,10 @@ func TestReadCreateEndsWithoutCompleting(t *testing.T) {
 	diags := resourceClusterRead(context.Background(), d, srv.Client(t))
 
 	require.True(t, diags.HasError())
+	require.Equal(t, "Cannot complete the create of cluster 3", diags[0].Summary)
 	require.Equal(t,
-		"create of cluster 3 did not complete: cluster request ID 9 ended with status CANCELLED (CREATE_CLUSTER at 30%): Not enough capacity",
-		diags[0].Summary)
+		"cluster request ID 9 ended with status CANCELLED (CREATE_CLUSTER at 30%): Not enough capacity\n\n"+diagerr.Retry,
+		diags[0].Detail)
 	require.Empty(t, srv.CallsTo(http.MethodGet, "/account/1/cluster/3"))
 }
 
@@ -220,14 +226,16 @@ func TestReadFailedCreateOfImportedClusterListError(t *testing.T) {
 	diags := resourceClusterRead(context.Background(), d, srv.Client(t))
 
 	require.True(t, diags.HasError())
-	require.Contains(t, diagSummaries(diags), "failed to read the name of cluster 3")
+	require.Contains(t, diagText(diags), "Cannot read the name of cluster 3\nAPI error 000000")
 	require.Equal(t, "3", d.Id())
 }
 
-func diagSummaries(diags diag.Diagnostics) string {
+// diagText returns the summary and the detail of each diagnostic, each on a
+// new line.
+func diagText(diags diag.Diagnostics) string {
 	var s string
 	for _, d := range diags {
-		s += d.Summary + "\n"
+		s += d.Summary + "\n" + d.Detail + "\n"
 	}
 	return s
 }

@@ -7,10 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -229,8 +231,9 @@ func TestCreateClusterInvalidConfig(t *testing.T) {
 
 			diags := r.CreateContext(context.Background(), d, c)
 
-			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Len(t, diags, 1)
+			require.Equal(t, `Cannot create cluster "cluster-3"`, diags[0].Summary)
+			require.Equal(t, tt.wantErr+"\n\n"+diagerr.Configure, diags[0].Detail)
 			require.Empty(t, d.Id())
 			require.Empty(t, srv.CallsTo(http.MethodPost, createPath))
 		})
@@ -348,7 +351,23 @@ func TestReadClusterAPIError(t *testing.T) {
 	_, diags := providertest.Read(t, ResourceCluster(), srv.MetaClient(t), providertest.State("3", map[string]string{"name": "cluster-3"}))
 
 	require.True(t, diags.HasError())
-	require.Contains(t, diags[0].Summary, "failed to list cluster requests for cluster 3")
+	require.Equal(t, "Cannot read the create request of cluster 3", diags[0].Summary)
+	require.Contains(t, diags[0].Detail, "API error 040023")
+}
+
+// The error must not show the requests as Go structs.
+func TestReadClusterManyCreateRequests(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodGet, requestsPath, []model.ClusterRequest{{ID: 9, ClusterID: 3}, {ID: 10, ClusterID: 3}})
+
+	_, diags := providertest.Read(t, ResourceCluster(), srv.MetaClient(t), providertest.State("3", map[string]string{"name": "cluster-3"}))
+
+	require.Equal(t, diag.Diagnostics{{
+		Severity: diag.Error,
+		Summary:  "Cannot read the create request of cluster 3",
+		Detail:   "the API sent 2 create requests, but a cluster has 1\n\n" + diagerr.Support,
+	}}, diags)
 }
 
 func TestUpdateMinNodesResizes(t *testing.T) {
@@ -587,7 +606,7 @@ func TestUpdateNameFails(t *testing.T) {
 			serve: func(srv *scyllatest.Server) {
 				srv.Error(http.MethodPatch, clusterPath+"/name", "044005") // Cluster name is already used
 			},
-			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantErr:  "API error 044005: Cluster name is already used",
 			wantName: "cluster-3",
 		},
 		{
@@ -595,7 +614,7 @@ func TestUpdateNameFails(t *testing.T) {
 			serve: func(srv *scyllatest.Server) {
 				srv.Error(http.MethodPatch, clusterPath+"/name", "044002")
 			},
-			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantErr:  "API error 044002: General error renaming the cluster",
 			wantName: "renamed",
 		},
 		{
@@ -604,7 +623,7 @@ func TestUpdateNameFails(t *testing.T) {
 				srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
 				srv.ServeRequest(23, 3, "FAILED")
 			},
-			wantErr:  `failed to rename cluster 3 to "renamed"`,
+			wantErr:  "cluster request ID 23 failed",
 			wantName: "cluster-3",
 		},
 		{
@@ -613,7 +632,7 @@ func TestUpdateNameFails(t *testing.T) {
 				srv.Reply(http.MethodPatch, clusterPath+"/name", model.ClusterRequest{ID: 23, Status: "QUEUED"})
 				srv.Error(http.MethodGet, "/account/1/cluster/request/23", "041190") // General error getting cluster requests
 			},
-			wantErr:  "failed waiting for the rename request 23 of cluster 3",
+			wantErr:  "API error 041190: General error getting cluster requests",
 			wantName: "renamed",
 		},
 	} {
@@ -629,7 +648,8 @@ func TestUpdateNameFails(t *testing.T) {
 			state, diags := providertest.Apply(t, ResourceCluster(), c, state, config)
 
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, `Cannot rename cluster 3 to "renamed"`, diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 			require.Len(t, srv.CallsTo(http.MethodPatch, clusterPath+"/name"), 1)
 			require.Equal(t, tt.wantName, state.Attributes["name"])
 		})
@@ -704,7 +724,9 @@ func TestUpdateClusterDeletedOutside(t *testing.T) {
 			state, diags := ResourceCluster().Apply(context.Background(), state, diff, c)
 
 			require.True(t, diags.HasError(), "%v", diags)
-			require.Contains(t, diagSummaries(diags), "cluster 3 was deleted outside Terraform, or its delete is in progress")
+			require.Contains(t, diagText(diags), "Cluster 3 was deleted outside Terraform, or its delete is in progress\n"+
+				"Run terraform refresh. The refresh removes a deleted cluster from the state. "+
+				"If the delete is in progress, wait until it ends.")
 			require.NotNil(t, state)
 			require.Equal(t, "3", state.ID)
 			if tt.key != "" {
@@ -776,7 +798,7 @@ func TestDeleteCluster(t *testing.T) {
 		wantErr string
 	}{
 		{name: "already deleted", reply: scyllatest.Response{Error: "040001"}},
-		{name: "API error", reply: scyllatest.Response{Error: "040802"}, wantErr: "failed to delete the cluster"},
+		{name: "API error", reply: scyllatest.Response{Error: "040802"}, wantErr: "API error 040802: General error deleting the cluster"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -795,7 +817,8 @@ func TestDeleteCluster(t *testing.T) {
 				return
 			}
 			require.True(t, diags.HasError())
-			require.Contains(t, diags[0].Summary, tt.wantErr)
+			require.Equal(t, "Cannot delete cluster 3", diags[0].Summary)
+			require.Contains(t, diags[0].Detail, tt.wantErr)
 		})
 	}
 }

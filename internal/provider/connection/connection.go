@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -58,7 +59,7 @@ func ResourceClusterConnection() *schema.Resource {
 				data.SetId("")
 				return nil
 			default:
-				return diag.FromErr(err)
+				return diagerr.Errorf(err, "Cannot read cluster connection %s", data.Id())
 			}
 		},
 		UpdateContext: resourceClusterConnectionUpdate,
@@ -177,42 +178,45 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 		p *scylla.CloudProvider
 	)
 
+	const failed = "Cannot create a cluster connection for cluster %d"
+
 	dcs, err := c.ListDataCenters(ctx, int64(clusterID))
 	if err != nil {
-		return diag.Errorf("error reading clusters: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 
 	dc := findDatacenter(dcs, dcName)
 	if dc == nil {
-		return diag.Errorf("unable to find %q datacenter", dcName)
+		return diagerr.WithAction(fmt.Errorf("the cluster has no datacenter %q", dcName),
+			`Set "datacenter" to the name of a datacenter of the cluster.`, failed, clusterID)
 	}
 	r.ClusterDCID = dc.ID
 	p = c.Meta.ProviderByID(dc.CloudProviderID)
 	if p == nil {
-		return diag.Errorf("unable to find cloud provider with id=%d", dc.CloudProviderID)
+		return diagerr.WithAction(fmt.Errorf("the provider does not know cloud provider ID %d of the datacenter", dc.CloudProviderID),
+			diagerr.Support, failed, clusterID)
 	}
 
-	if !cidrListOK {
-		return diag.Errorf(`"cidrlist" is required for %q cloud`, p.CloudProvider.Name)
-	}
-
-	if len(cidrListVal.([]any)) == 0 {
-		return diag.Errorf(`"cidrlist" cannot be empty`)
+	if !cidrListOK || len(cidrListVal.([]any)) == 0 {
+		return diagerr.WithAction(errors.New(`"cidrlist" is empty`),
+			`Set "cidrlist" to 1 or more CIDR blocks.`, failed, clusterID)
 	}
 
 	r.CIDRList, err = schemautils.ConvertListToConcrete[string](cidrListVal)
 	if err != nil {
-		return diag.Errorf(`"cidrlist" must be a list of strings`)
+		return diagerr.Internal(err)
 	}
 
 	connID, err := c.CreateClusterConnection(ctx, int64(clusterID), r)
 	if err != nil {
-		return diag.Errorf("error creating cluster connection: %s", err)
+		return diagerr.Errorf(err, failed, clusterID)
 	}
 	d.SetId(strconv.FormatInt(connID, 10))
+
+	const notReady = "Cluster connection %d of cluster %d is not ready"
 	err = waitForClusterConnection(ctx, c, int64(clusterID), connID, "ACTIVE")
 	if err != nil {
-		return diag.Errorf("%+v", err)
+		return diagerr.Errorf(err, notReady, connID, clusterID)
 	}
 	// The API creates every connection as active. Turn it off when the
 	// configuration asks for it.
@@ -223,17 +227,17 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 			Status:   status,
 		})
 		if err != nil {
-			return diag.FromErr(err)
+			return diagerr.Errorf(err, "Cannot set the status of cluster connection %d of cluster %d to %s", connID, clusterID, status)
 		}
 	}
 	conn, err := c.GetClusterConnection(ctx, int64(clusterID), connID)
 	if err != nil {
-		return diag.Errorf("error reading cluster connection %d: %s", connID, err)
+		return diagerr.Errorf(err, notReady, connID, clusterID)
 	}
 	s := schemautils.NewSetter(d)
 	s.Set("external_id", conn.ExternalID)
 	s.Set("status", conn.Status)
-	return diag.FromErr(s.Err())
+	return diagerr.Internal(s.Err())
 }
 
 // findDatacenter returns the datacenter of dcs with the name name, in any
@@ -269,7 +273,7 @@ func checkDatacenter(ctx context.Context, d *schema.ResourceDiff, meta any) erro
 
 	dcs, err := c.ListDataCenters(ctx, clusterID)
 	if err != nil {
-		return fmt.Errorf("failed to read the datacenters of cluster %d: %w", clusterID, err)
+		return fmt.Errorf("cannot read the datacenters of cluster %d: %w", clusterID, err)
 	}
 
 	if findDatacenter(dcs, dcName) != nil {
@@ -325,7 +329,7 @@ func resourceClusterConnectionRead(ctx context.Context, d *schema.ResourceData, 
 
 	connectionID, err := strconv.ParseInt(connIDStr, 10, 64)
 	if err != nil {
-		return fmt.Errorf("failed to parse connection id %q: %w", connIDStr, err)
+		return diagerr.Config(fmt.Errorf("cluster connection ID %q is not a number: import the cluster connection with its numeric ID", connIDStr))
 	}
 
 	clusterID := int64(d.Get("cluster_id").(int))
@@ -368,14 +372,14 @@ func resourceClusterConnectionUpdate(ctx context.Context, d *schema.ResourceData
 		clusterID   = d.Get("cluster_id").(int)
 		cidrListVal = d.Get("cidrlist").([]interface{})
 	)
-	connID, err := strconv.ParseInt(d.Id(), 10, 64)
-	if err != nil {
-		return diag.Errorf("failed to parse connection id %q: %s", d.Id(), err)
+	connID, diags := diagerr.ParseID(d.Id(), "cluster connection")
+	if diags != nil {
+		return diags
 	}
 
 	cidrlist, err := schemautils.ConvertListToConcrete[string](cidrListVal)
 	if err != nil {
-		return diag.Errorf("error converting cidrlist: %s", err)
+		return diagerr.Internal(err)
 	}
 
 	req := model.ClusterConnectionUpdateRequest{
@@ -384,42 +388,42 @@ func resourceClusterConnectionUpdate(ctx context.Context, d *schema.ResourceData
 		Status:   d.Get("status").(string),
 	}
 
+	const failed = "Cannot update cluster connection %d of cluster %d"
 	if err := updateClusterConnection(ctx, c, int64(clusterID), connID, &req); err != nil {
-		return diag.FromErr(err)
+		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
 
 	conn, err := c.GetClusterConnection(ctx, int64(clusterID), connID)
 	if err != nil {
-		return diag.Errorf("error reading cluster connection %d: %s", connID, err)
+		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
-	return diag.FromErr(schemautils.Set(d, "external_id", conn.ExternalID))
+	return diagerr.Internal(schemautils.Set(d, "external_id", conn.ExternalID))
 }
 
 func resourceClusterConnectionDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	var (
 		c         = meta.(*scylla.Client)
 		clusterID = d.Get("cluster_id").(int)
-		connIDStr = d.Id()
 	)
 
-	if connIDStr == "" {
+	if d.Id() == "" {
 		return nil
 	}
 
-	connID, err := strconv.ParseInt(connIDStr, 10, 64)
-	if err != nil {
-		return diag.Errorf("failed to parse connection id %q: %s", connIDStr, err)
+	connID, diags := diagerr.ParseID(d.Id(), "cluster connection")
+	if diags != nil {
+		return diags
 	}
 
-	if err = c.DeleteClusterConnection(ctx, int64(clusterID), connID); err != nil {
+	const failed = "Cannot delete cluster connection %d of cluster %d"
+	if err := c.DeleteClusterConnection(ctx, int64(clusterID), connID); err != nil {
 		if scylla.IsClusterConnectionDeletedErr(err) {
 			return nil // cluster was already deleted
 		}
-		return diag.Errorf("error deleting cluster connection: %s", err)
+		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
-	err = waitForClusterConnection(ctx, c, int64(clusterID), connID, "DELETED")
-	if err != nil {
-		return diag.Errorf("error waiting for cluster connection to become deleted: %s", err)
+	if err := waitForClusterConnection(ctx, c, int64(clusterID), connID, "DELETED"); err != nil {
+		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
 	return nil
 }
@@ -428,7 +432,7 @@ func resourceClusterConnectionDelete(ctx context.Context, d *schema.ResourceData
 // the status of req.
 func updateClusterConnection(ctx context.Context, c *scylla.Client, clusterID, connID int64, req *model.ClusterConnectionUpdateRequest) error {
 	if err := c.UpdateClusterConnections(ctx, clusterID, connID, req); err != nil {
-		return fmt.Errorf("error updating cluster connection: %w", err)
+		return err
 	}
 	return waitForClusterConnection(ctx, c, clusterID, connID, req.Status)
 }
@@ -468,7 +472,7 @@ func waitForClusterConnection(ctx context.Context, c *scylla.Client, clusterID, 
 
 	_, err := stateConf.WaitForStateContext(ctx)
 	if err != nil {
-		return fmt.Errorf("error waiting for cluster connection to become %q: %s", targetStatus, err)
+		return fmt.Errorf("the connection did not get the status %s: %w", targetStatus, err)
 	}
 	return nil
 }
@@ -485,7 +489,7 @@ func findConnection(ctx context.Context, c *scylla.Client, clusterID, connection
 		case state == scylla.ClusterDeleting:
 			return nil, nil, fmt.Errorf("%w: cluster %d", errClusterDeleting, clusterID)
 		case err != nil:
-			return nil, nil, fmt.Errorf("error reading cluster %d: %s", clusterID, err)
+			return nil, nil, fmt.Errorf("cannot read cluster %d: %w", clusterID, err)
 		}
 
 		connection, err = c.GetClusterConnection(ctx, cluster.ID, connectionID)
@@ -495,12 +499,12 @@ func findConnection(ctx context.Context, c *scylla.Client, clusterID, connection
 		case scylla.IsNotFound(err) || scylla.IsClusterConnectionDeletedErr(err):
 			return nil, nil, errNotFound
 		default:
-			return nil, nil, fmt.Errorf("error reading cluster connection %d: %s", connectionID, err)
+			return nil, nil, err
 		}
 	}
 	clusters, unreadable, err := c.ListClusters(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error reading cluster list: %s", err)
+		return nil, nil, fmt.Errorf("cannot read the clusters of the account: %w", err)
 	}
 
 	// noDC holds the IDs of the clusters that may have the connection but have
@@ -520,20 +524,19 @@ func findConnection(ctx context.Context, c *scylla.Client, clusterID, connection
 			// Repopulate cluster with detailed information
 			cluster, err = c.GetCluster(ctx, id)
 			if err != nil {
-				return nil, nil, fmt.Errorf("error reading cluster %d: %s", id, err)
+				return nil, nil, fmt.Errorf("cannot read cluster %d: %w", id, err)
 			}
 			return cluster, connection, nil
 		}
 		if !scylla.IsNotFound(err) && !scylla.IsClusterConnectionDeletedErr(err) {
-			return nil, nil, fmt.Errorf("error reading cluster connection %d: %s", connectionID, err)
+			return nil, nil, fmt.Errorf("cannot read the connection in cluster %d: %w", id, err)
 		}
 	}
 
 	// Not errNotFound: the import would report a missing connection after an
 	// incomplete search.
 	if skipped := skippedClusters(noDC, unreadable); skipped != "" {
-		return nil, nil, fmt.Errorf("cluster connection %d was not found, but the search skipped clusters that may have it (%s): "+
-			"check them, and try again when they can be read", connectionID, skipped)
+		return nil, nil, fmt.Errorf("the provider did not find the connection, but it cannot read clusters that can have it (%s)", skipped)
 	}
 
 	return nil, nil, errNotFound
