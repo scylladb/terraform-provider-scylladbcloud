@@ -17,7 +17,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -289,12 +288,10 @@ func TestReadClusterSkipsVectorSearchNodes(t *testing.T) {
 	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
 	require.False(t, diags.HasError(), "%v", diags)
 
-	xfail.Run(t, "vector search nodes are skipped", func(t *xfail.T) {
-		for name, want := range map[string]string{"node_dns_names": node.DNS, "node_private_ips": node.PrivateIP} {
-			require.Equal(t, "1", state.Attributes[name+".#"], name)
-			require.Equal(t, want, state.Attributes[fmt.Sprintf("%s.%d", name, schema.HashString(want))], name)
-		}
-	})
+	for name, want := range map[string]string{"node_dns_names": node.DNS, "node_private_ips": node.PrivateIP} {
+		require.Equal(t, "1", state.Attributes[name+".#"], name)
+		require.Equal(t, want, state.Attributes[fmt.Sprintf("%s.%d", name, schema.HashString(want))], name)
+	}
 }
 
 // Read waits for a create that is still running, for example after an

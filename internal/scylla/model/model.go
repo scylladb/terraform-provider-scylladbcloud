@@ -373,7 +373,12 @@ type AllowedIP struct {
 	Address   string `json:"address"`
 }
 
+// NodeTypeVectorSearch is the Node.NodeType of a vector search node. Such a
+// node has no status, DNS name or private IP.
+const NodeTypeVectorSearch = "vector-search"
+
 type Node struct {
+	NodeType         string               `json:"nodeType"`
 	BillingStartDate string               `json:"billingStartDate"`
 	CloudProviderID  int64                `json:"cloudProviderID"`
 	InstanceID       int64                `json:"instanceId"`
@@ -505,7 +510,9 @@ func NodesByStatus(n []Node, status string) (f []Node) {
 func NodesPrivateIPs(n []Node) []string {
 	ips := make([]string, 0, len(n))
 	for i := range n {
-		ips = append(ips, n[i].PrivateIP)
+		if n[i].NodeType != NodeTypeVectorSearch {
+			ips = append(ips, n[i].PrivateIP)
+		}
 	}
 	return ips
 }
@@ -513,7 +520,9 @@ func NodesPrivateIPs(n []Node) []string {
 func NodesDNSNames(n []Node) []string {
 	dns := make([]string, 0, len(n))
 	for i := range n {
-		dns = append(dns, n[i].DNS)
+		if n[i].NodeType != NodeTypeVectorSearch {
+			dns = append(dns, n[i].DNS)
+		}
 	}
 	return dns
 }
