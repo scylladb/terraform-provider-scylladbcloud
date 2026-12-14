@@ -42,9 +42,13 @@ func (c *Client) ListScyllaVersions(ctx context.Context) (*model.ScyllaVersions,
 }
 
 func (c *Client) ListCloudProviderInstancesPerRegion(ctx context.Context, providerID int64, regionID int64) ([]model.CloudProviderInstance, error) {
+	return c.listInstances(ctx, providerID, regionID)
+}
+
+func (c *Client) listInstances(ctx context.Context, providerID, regionID int64, query ...string) ([]model.CloudProviderInstance, error) {
 	var result model.CloudProviderInstances
 	path := fmt.Sprintf("/deployment/cloud-provider/%d/region/%d", providerID, regionID)
-	if err := c.get(ctx, path, &result); err != nil {
+	if err := c.get(ctx, path, &result, query...); err != nil {
 		return nil, err
 	}
 	return result.Instances, nil
