@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_cluster: Fix empty values in `node_dns_names` and `node_private_ips` for vector search nodes
+```
