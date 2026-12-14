@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
@@ -408,6 +409,19 @@ func (c *Client) GetClusterVPCPeering(ctx context.Context, clusterID, peerID int
 	}
 
 	return &result, nil
+}
+
+// UpdateClusterVPCPeeringCIDRs sets the CIDR blocks of the peer VPC. The API
+// changes the routes and the firewall rules before it answers. It updates
+// only a peering in status ACTIVE or INACTIVE. A second PUT with the same
+// list changes nothing, so the client can send it again.
+func (c *Client) UpdateClusterVPCPeeringCIDRs(ctx context.Context, clusterID, peerID int64, cidrs []string) error {
+	path := fmt.Sprintf("/account/%d/cluster/%d/network/vpc/peer/%d", c.AccountID, clusterID, peerID)
+	req := struct {
+		CIDRBlock string `json:"cidrBlock"`
+	}{CIDRBlock: strings.Join(cidrs, ",")}
+
+	return c.put(ctx, path, req, nil)
 }
 
 // DeleteClusterVPCPeering queues the delete of the VPC peering and returns
