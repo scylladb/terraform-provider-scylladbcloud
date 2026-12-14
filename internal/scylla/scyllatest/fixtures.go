@@ -98,6 +98,7 @@ func Cluster(id int64) *model.Cluster {
 		BroadcastType:     "PRIVATE",
 		DNS:               true,
 		ReplicationFactor: 3,
+		EncryptionMode:    "both",
 		ScyllaVersion:     &model.ScyllaVersion{ID: DefaultVersionID, Version: DefaultVersion},
 		Region:            &model.CloudProviderRegion{ID: AWSRegionID, ExternalID: AWSRegion},
 		Datacenter:        &dc,

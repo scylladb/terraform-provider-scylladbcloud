@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
@@ -21,6 +22,7 @@ func TestUpdateCluster(t *testing.T) {
 	standardCfg["min_nodes"] = 6
 	standardCfg["replication_factor"] = 3
 	standardCfg["backup_retention_days"] = 1
+	standardCfg["client_encryption_mode"] = encryptionModeOptional
 
 	families := xcloudCluster(0.75)
 	families.Datacenter.Scaling.Policies.VCPU = &model.ScalingVCPUPolicy{Min: 8}
@@ -55,9 +57,12 @@ func clusterFixture(name string, cl *model.Cluster, config map[string]any) provi
 			// not set it. The config has the default, 1.
 			state.Attributes["backup_retention_days"] = "1"
 			serveChanges(srv)
+			serveEncryptionModeChange(srv, cl)
 			return c, srv, state
 		},
 		Values: map[string][2]any{
+			// From "required" back to "optional", the API must get the change.
+			"client_encryption_mode": {encryptionModeRequired, encryptionModeOptional},
 			// min_nodes must be a multiple of replication_factor.
 			"min_nodes":                 {9, 12},
 			"replication_factor":        {2, 6},
@@ -66,6 +71,21 @@ func clusterFixture(name string, cl *model.Cluster, config map[string]any) provi
 		},
 		DeleteOnly: []string{"backup_retention_days"},
 	}
+}
+
+const encryptionModePath = clusterPath + "/encryption/mode"
+
+// serveEncryptionModeChange answers a change of the client encryption mode of
+// cl with request 21. The next read of the cluster has the new mode.
+func serveEncryptionModeChange(srv *scyllatest.Server, cl *model.Cluster) {
+	srv.Handle(http.MethodPut, encryptionModePath, func(_ *http.Request, body []byte) scyllatest.Response {
+		var req struct{ Mode string }
+		_ = json.Unmarshal(body, &req)
+		changed := *cl
+		changed.EncryptionMode = req.Mode
+		srv.ServeCluster(&changed)
+		return scyllatest.Response{Data: model.ClusterRequest{ID: 21, Status: "QUEUED"}}
+	})
 }
 
 // serveChanges answers a rename, a resize, a scaling update and a delete of

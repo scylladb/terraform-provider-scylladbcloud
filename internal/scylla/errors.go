@@ -40,6 +40,15 @@ func IsRenameRefusedErr(err error) bool {
 	return errors.As(err, &e) && slices.Contains(renameRefusedCodes, e.Code)
 }
 
+// IsEncryptionModeRefusedErr reports whether err is API error 041500:
+// "Unable to change encryption mode". The API sends it before it queues the
+// request, for example when the cluster is not ACTIVE or already has the
+// mode.
+func IsEncryptionModeRefusedErr(err error) bool {
+	e := new(APIError)
+	return errors.As(err, &e) && e.Code == "041500"
+}
+
 func IsDeletedErr(err error) bool {
 	if e := new(APIError); errors.As(err, &e) && e.Code == "040001" {
 		return true

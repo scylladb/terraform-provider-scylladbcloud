@@ -64,6 +64,7 @@ var clusterUpdateSteps = []clusterUpdateStep{
 	{fields: []string{"name"}, apply: updateName},
 	{fields: []string{"min_nodes"}, apply: updateMinNodes},
 	{fields: []string{"scaling"}, apply: updateScaling},
+	{fields: []string{"client_encryption_mode"}, apply: updateEncryptionMode},
 }
 
 // keepOldValues keeps the old value of each changed field of steps that did
