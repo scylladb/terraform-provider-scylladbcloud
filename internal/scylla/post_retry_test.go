@@ -24,7 +24,7 @@ func TestCreateClusterRetry(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		first       scyllatest.Response
-		slow        bool // the first answer comes after the client timeout
+		timeout     bool // the client times out after it sends each request
 		lookupFails bool // the API accepts the create, then the read of the request fails
 		wantPosts   int
 		wantUnknown bool
@@ -36,7 +36,7 @@ func TestCreateClusterRetry(t *testing.T) {
 		{name: "service unavailable", first: scyllatest.Response{Status: http.StatusServiceUnavailable}, wantPosts: 1, wantUnknown: true},
 		{name: "gateway timeout", first: scyllatest.Response{Status: http.StatusGatewayTimeout}, wantPosts: 1, wantUnknown: true},
 		{name: "request timeout", first: scyllatest.Response{Status: http.StatusRequestTimeout}, wantPosts: 1, wantUnknown: true},
-		{name: "client timeout", first: ok, slow: true, wantPosts: 1, wantUnknown: true},
+		{name: "client timeout", first: ok, timeout: true, wantPosts: 1, wantUnknown: true},
 		{name: "too many requests is sent again", first: scyllatest.Response{Status: http.StatusTooManyRequests}, wantPosts: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -46,9 +46,6 @@ func TestCreateClusterRetry(t *testing.T) {
 			srv.Handle(http.MethodPost, "/account/1/cluster", func(*http.Request, []byte) scyllatest.Response {
 				if n.Add(1) > 1 {
 					return ok
-				}
-				if tt.slow {
-					time.Sleep(200 * time.Millisecond)
 				}
 				return tt.first
 			})
@@ -60,7 +57,11 @@ func TestCreateClusterRetry(t *testing.T) {
 
 			c := srv.Client(t)
 			c.RetryOnce = retrier.New(retrier.ConstantBackoff(3, time.Millisecond), scylla.OnceClassifier)
-			c.HTTPClient.Timeout = 100 * time.Millisecond
+			if tt.timeout {
+				// The read timeout is temporary, so DefaultClassifier
+				// sends the create again.
+				scyllatest.TimeOutAfterSend(c)
+			}
 
 			_, err := c.CreateCluster(context.Background(), &model.ClusterCreateRequest{ClusterName: "test"})
 
