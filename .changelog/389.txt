@@ -1,0 +1,3 @@
+```release-note:enhancement
+resource/scylladbcloud_cluster_connection: Show the supported types when the type is not supported
+```
