@@ -1,0 +1,3 @@
+```release-note:enhancement
+resource/scylladbcloud_cluster: Require or allow encrypted client connections with the new `client_encryption_mode` argument
+```
