@@ -2,6 +2,8 @@ module github.com/scylladb/terraform-provider-scylladbcloud
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/eapache/go-resiliency v1.7.0
 	github.com/hashicorp/go-cty v1.5.0
