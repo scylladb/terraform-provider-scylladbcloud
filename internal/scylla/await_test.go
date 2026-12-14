@@ -73,9 +73,7 @@ func TestAwaitClusterRequestChecksBeforeWaiting(t *testing.T) {
 	c := srv.Client(t)
 	c.PollInterval = time.Hour
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	require.NoError(t, c.AwaitClusterRequest(ctx, 7))
+	require.NoError(t, c.AwaitClusterRequest(t.Context(), 7))
 }
 
 func TestAwaitClusterRequestTimeout(t *testing.T) {
