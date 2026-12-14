@@ -636,6 +636,84 @@ func TestUpdateNameFails(t *testing.T) {
 	}
 }
 
+// The cluster can be deleted outside Terraform after the plan. The API then
+// answers 040001 for a DELETED cluster and CLUSTER_DELETED for a cluster
+// that is PENDING_DELETE. The update must fail with an error that tells
+// this, and keep the cluster in the state: an update that returns no
+// state makes Terraform fail with "Provider produced inconsistent result".
+// The next refresh removes a DELETED cluster from the state.
+func TestUpdateClusterDeletedOutside(t *testing.T) {
+	t.Parallel()
+	renamed := standardConfig()
+	renamed["name"] = "renamed"
+	resized := standardConfig()
+	resized["min_nodes"] = 6
+	for _, tt := range []struct {
+		name    string
+		cluster *model.Cluster
+		config  map[string]any
+		// path and method answer with code after the plan.
+		method, path, code string
+		// key keeps the value want in the state. Scaling keeps no value.
+		key, want string
+	}{
+		{
+			name:    "rename of a DELETED cluster",
+			cluster: scyllatest.Cluster(3),
+			config:  renamed,
+			method:  http.MethodPatch, path: clusterPath + "/name", code: "040001",
+			key: "name", want: "cluster-3",
+		},
+		{
+			name:    "resize of a DELETED cluster",
+			cluster: scyllatest.Cluster(3),
+			config:  resized,
+			method:  http.MethodGet, path: clusterPath, code: "040001",
+			key: "min_nodes", want: "3",
+		},
+		{
+			name:    "resize of a PENDING_DELETE cluster",
+			cluster: scyllatest.Cluster(3),
+			config:  resized,
+			method:  http.MethodGet, path: clusterPath, code: "CLUSTER_DELETED",
+			key: "min_nodes", want: "3",
+		},
+		{
+			name:    "resize that waits for the requests of a DELETED cluster",
+			cluster: scyllatest.Cluster(3),
+			config:  resized,
+			method:  http.MethodGet, path: requestsPath, code: "040001",
+			key: "min_nodes", want: "3",
+		},
+		{
+			name:    "scaling update of a DELETED cluster",
+			cluster: xcloudCluster(0.8),
+			config:  xcloudConfig(0.7),
+			method:  http.MethodGet, path: clusterPath, code: "040001",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			state := importCluster(t, srv, c, tt.cluster)
+			diff, err := providertest.Plan(t, ResourceCluster(), c, state, tt.config)
+			require.NoError(t, err)
+			srv.Error(tt.method, tt.path, tt.code)
+
+			state, diags := ResourceCluster().Apply(context.Background(), state, diff, c)
+
+			require.True(t, diags.HasError(), "%v", diags)
+			require.Contains(t, diagSummaries(diags), "cluster 3 was deleted outside Terraform, or its delete is in progress")
+			require.NotNil(t, state)
+			require.Equal(t, "3", state.ID)
+			if tt.key != "" {
+				require.Equal(t, tt.want, state.Attributes[tt.key])
+			}
+		})
+	}
+}
+
 // One apply sends each changed field, in the order of clusterUpdateSteps.
 func TestUpdateNameAndMinNodes(t *testing.T) {
 	t.Parallel()

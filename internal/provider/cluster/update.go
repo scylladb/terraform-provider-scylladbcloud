@@ -29,9 +29,6 @@ func resourceClusterUpdate(ctx context.Context, d *schema.ResourceData, meta int
 		applied = true
 		diags := step.apply(ctx, d, scyllaClient)
 		warns = append(warns, diags...)
-		if d.Id() == "" {
-			return warns // cluster was deleted
-		}
 		if diags.HasError() {
 			return append(warns, keepOldValues(d, clusterUpdateSteps[i+1:])...)
 		}
@@ -104,6 +101,17 @@ func replicationFactorUnknownWarning(d *schema.ResourceData) diag.Diagnostics {
 	}}
 }
 
+// clusterDeletedDiag returns an error if err shows that the cluster is
+// deleted or that its delete runs, and nil for other errors. The update
+// keeps the cluster in the state: an update that removes it makes Terraform
+// fail. The next refresh removes a DELETED cluster from the state.
+func clusterDeletedDiag(clusterID int64, err error) diag.Diagnostics {
+	if scylla.ClusterDeleteStateOf(nil, err) == scylla.ClusterNotDeleted {
+		return nil
+	}
+	return diag.Errorf("cluster %d was deleted outside Terraform, or its delete is in progress", clusterID)
+}
+
 // updateName renames the cluster. The API refuses to rename a cluster that is
 // not ACTIVE.
 //
@@ -126,9 +134,8 @@ func updateName(ctx context.Context, d *schema.ResourceData, c *scylla.Client) d
 
 	r, err := c.RenameCluster(ctx, clusterID, newName.(string))
 	if err != nil {
-		if scylla.IsClusterDeletedErr(err) {
-			d.SetId("")
-			return nil
+		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
+			return keepName(diags)
 		}
 		failed := diag.Errorf("failed to rename cluster %d to %q: %s", clusterID, newName, err)
 		if scylla.MayHaveRun(err) && !scylla.IsRenameRefusedErr(err) {
@@ -197,9 +204,8 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 
 	cluster, err := scyllaClient.GetCluster(ctx, clusterID)
 	if err != nil {
-		if scylla.IsClusterDeletedErr(err) {
-			d.SetId("")
-			return nil // cluster was deleted
+		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
+			return keepMinNodes(diags)
 		}
 		return keepMinNodes(diag.Errorf("failed to get the cluster with ID %d: %s", clusterID, err))
 	}
@@ -210,6 +216,9 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 
 	// Resize will fail if there is any ongoing cluster request.
 	if err := scyllaClient.AwaitNoInProgressRequests(ctx, cluster.ID); err != nil {
+		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
+			return keepMinNodes(diags)
+		}
 		return keepMinNodes(diag.Errorf("failed waiting for no in-progress cluster requests for cluster %d: %s", cluster.ID, err))
 	}
 
@@ -217,9 +226,8 @@ func updateMinNodes(ctx context.Context, d *schema.ResourceData, scyllaClient *s
 	// as it may have changed during the wait period.
 	cluster, err = scyllaClient.GetCluster(ctx, clusterID)
 	if err != nil {
-		if scylla.IsClusterDeletedErr(err) {
-			d.SetId("")
-			return nil // cluster was deleted
+		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
+			return keepMinNodes(diags)
 		}
 		return keepMinNodes(diag.Errorf("failed to get the cluster with ID %d: %s", clusterID, err))
 	}
@@ -347,9 +355,8 @@ func updateScaling(ctx context.Context, d *schema.ResourceData, scyllaClient *sc
 
 	cluster, err := scyllaClient.GetCluster(ctx, clusterID)
 	if err != nil {
-		if scylla.IsClusterDeletedErr(err) {
-			d.SetId("")
-			return nil
+		if diags := clusterDeletedDiag(clusterID, err); diags != nil {
+			return diags
 		}
 		return diag.Errorf("failed to get the cluster with ID %d: %s", clusterID, err)
 	}
