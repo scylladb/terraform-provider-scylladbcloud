@@ -23,12 +23,12 @@ import (
 // done. When a fix makes a field ForceNew or sends it in Update, remove the
 // field from this list.
 var BrokenFields = map[string][]string{
-	"scylladbcloud_cluster_connection": {"data"},
 	"scylladbcloud_serverless_cluster": {"cluster_id", "enable_dns"},
 }
 
-// BrokenFieldsTicket is the ticket that fixes BrokenFields.
-const BrokenFieldsTicket = "CLOUD-5782"
+// BrokenFieldsTicket is the ticket that fixes BrokenFields: the removal of the
+// serverless resources in v2.0.0.
+const BrokenFieldsTicket = "CLOUD-3456"
 
 // UpdatableFields returns the paths of the fields that the user can set and
 // that a change does not replace. A field in a block has the path
