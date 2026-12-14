@@ -652,6 +652,36 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 			wantCIDRs:  cidrList("192.168.1.0/24"),
 		},
 		{
+			name:      "same CIDR blocks in another order",
+			prior:     testState("us-east-1", "192.168.0.0/16", "10.1.0.0/16"),
+			config:    with(awsConfig, "peer_cidr_blocks", cidrList("10.1.0.0/16", "192.168.0.0/16")),
+			wantCIDRs: cidrList("192.168.0.0/16", "10.1.0.0/16"),
+		},
+		{
+			name:      "same CIDR blocks in another order without allow_cql",
+			prior:     with(testState("us-east-1", "192.168.0.0/16", "10.1.0.0/16"), "allow_cql", cty.False),
+			config:    with(with(awsConfig, "allow_cql", cty.False), "peer_cidr_blocks", cidrList("10.1.0.0/16", "192.168.0.0/16")),
+			wantCIDRs: cidrList("192.168.0.0/16", "10.1.0.0/16"),
+		},
+		{
+			// An update would allow CQL traffic from the new CIDR blocks.
+			name:        "other CIDR blocks without allow_cql",
+			prior:       with(awsState, "allow_cql", cty.False),
+			config:      with(with(awsConfig, "allow_cql", cty.False), "peer_cidr_blocks", cidrList("192.168.1.0/24")),
+			wantReplace: true,
+			wantCIDRs:   cidrList("192.168.1.0/24"),
+		},
+		{
+			// The update to the default must not put a GCP range on an AWS
+			// peering, as no replacement plans a new peering.
+			name:        "custom CIDR blocks removed on an AWS cluster",
+			cloud:       testCloudAWS,
+			prior:       testState("us-central1", "10.10.0.0/16"),
+			config:      gcpConfig,
+			wantErr:     `"peer_cidr_blocks" is required: cluster 42 is on AWS`,
+			wantLookups: 1,
+		},
+		{
 			// An explicit unknown list stays unknown, it takes neither the
 			// default nor the prior CIDR blocks.
 			name:       "CIDR blocks known after apply",

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/stretchr/testify/require"
 
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
@@ -33,6 +34,119 @@ func TestUpdateVPCPeeringFields(t *testing.T) {
 			"peer_cidr_blocks": {[]any{"192.168.0.0/16", "10.1.0.0/16"}, []any{"10.2.0.0/16"}},
 		},
 	})
+}
+
+// TestVPCPeeringUpdateCIDRs adds a CIDR block to a peering. The API updates
+// only an ACTIVE or INACTIVE peering. Then the update sends one PUT with all
+// the blocks and keeps the peering. The plan replaces a peering in another
+// status, as the last release did for each change.
+func TestVPCPeeringUpdateCIDRs(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		status      string
+		wantReplace bool
+	}{
+		{status: "ACTIVE"},
+		{status: "INACTIVE"},
+		{status: "PENDING_ACCEPTANCE", wantReplace: true},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			t.Parallel()
+
+			c, srv, state := startFakePeering(t, tt.status, "192.168.0.0/16")
+			config := fakePeeringConfig()
+			config["peer_cidr_blocks"] = []any{"192.168.0.0/16", "10.1.0.0/16"}
+
+			if tt.wantReplace {
+				diff, err := providertest.Plan(t, ResourceVPCPeering(), c, state, config)
+				require.NoError(t, err)
+				require.True(t, diff.RequiresNew(), "the plan does not replace the peering")
+				return
+			}
+
+			start := len(srv.Calls())
+			newState, diags := providertest.Apply(t, ResourceVPCPeering(), c, state, config)
+
+			require.False(t, diags.HasError(), "%v", diags)
+			puts := srv.CallsTo(http.MethodPut, fakePeerPath)
+			require.Len(t, puts, 1)
+			require.JSONEq(t, `{"cidrBlock":"192.168.0.0/16,10.1.0.0/16"}`, string(puts[0].Body))
+			for _, call := range srv.Calls()[start:] {
+				require.Contains(t, []string{http.MethodGet, http.MethodPut}, call.Method, "%s %s", call.Method, call.Path)
+			}
+			require.Equal(t, "pcx-1", newState.ID)
+			require.Equal(t, "2", newState.Attributes["peer_cidr_blocks.#"])
+			require.Equal(t, "10.1.0.0/16", newState.Attributes["peer_cidr_blocks.1"])
+		})
+	}
+}
+
+// TestVPCPeeringUpdateStatusChanged plans an update of an ACTIVE peering,
+// which then leaves the ACTIVE status before the apply. The update fails
+// before the PUT, tells what to do, and keeps the old CIDR blocks in the
+// state, so that the next plan still shows the change.
+func TestVPCPeeringUpdateStatusChanged(t *testing.T) {
+	t.Parallel()
+
+	c, srv, state := startFakePeering(t, "ACTIVE", "192.168.0.0/16")
+	config := fakePeeringConfig()
+	config["peer_cidr_blocks"] = []any{"192.168.0.0/16", "10.1.0.0/16"}
+	diff, err := providertest.Plan(t, ResourceVPCPeering(), c, state, config)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew())
+
+	srv.Reply(http.MethodGet, fakePeerPath, model.VPCPeering{ID: 9, ExternalID: "pcx-1", Status: "EXPIRED"})
+	newState, diags := ResourceVPCPeering().Apply(t.Context(), state, diff, c)
+
+	require.True(t, diags.HasError())
+	require.Equal(t, `Cannot update VPC peering "pcx-1" of cluster 42`, diags[0].Summary)
+	require.Contains(t, diags[0].Detail, "Accept the peering in the peer account")
+	require.Empty(t, srv.CallsTo(http.MethodPut, fakePeerPath))
+	require.Equal(t, "1", newState.Attributes["peer_cidr_blocks.#"])
+	require.Equal(t, "192.168.0.0/16", newState.Attributes["peer_cidr_blocks.0"])
+}
+
+// TestVPCPeeringUpdateProvisioning changes the CIDR blocks of an AWS peering
+// that the peer account just accepted. The plan does not replace it. The API
+// does not update it yet, so the apply asks the user to apply again and keeps
+// the old CIDR blocks.
+func TestVPCPeeringUpdateProvisioning(t *testing.T) {
+	t.Parallel()
+
+	c, srv, state := startFakePeering(t, "PROVISIONING", "192.168.0.0/16")
+	config := fakePeeringConfig()
+	config["peer_cidr_blocks"] = []any{"192.168.0.0/16", "10.1.0.0/16"}
+	diff, err := providertest.Plan(t, ResourceVPCPeering(), c, state, config)
+	require.NoError(t, err)
+	require.False(t, diff.RequiresNew(), "the plan replaces the peering")
+
+	newState, diags := ResourceVPCPeering().Apply(t.Context(), state, diff, c)
+
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Detail, "Apply again in a few minutes")
+	require.Empty(t, srv.CallsTo(http.MethodPut, fakePeerPath))
+	require.Equal(t, "1", newState.Attributes["peer_cidr_blocks.#"])
+}
+
+// TestVPCPeeringUpdateRefused gets a refusal of the PUT with HTTP 200, as the
+// API sends it. The state gets the CIDR blocks of the API, not the planned
+// ones, so that the next plan still shows the change.
+func TestVPCPeeringUpdateRefused(t *testing.T) {
+	t.Parallel()
+
+	c, srv, state := startFakePeering(t, "ACTIVE", "192.168.0.0/16")
+	srv.Error(http.MethodPut, fakePeerPath, "the CIDR block overlaps")
+	config := fakePeeringConfig()
+	config["peer_cidr_blocks"] = []any{"192.168.0.0/16", "10.1.0.0/16"}
+
+	newState, diags := providertest.Apply(t, ResourceVPCPeering(), c, state, config)
+
+	require.True(t, diags.HasError())
+	require.Contains(t, diags[0].Detail, "the CIDR block overlaps")
+	require.Equal(t, "pcx-1", newState.ID)
+	require.Equal(t, "1", newState.Attributes["peer_cidr_blocks.#"])
+	require.Equal(t, "192.168.0.0/16", newState.Attributes["peer_cidr_blocks.0"])
 }
 
 // fakePeeringConfig is the configuration of the peering of startFakePeering
