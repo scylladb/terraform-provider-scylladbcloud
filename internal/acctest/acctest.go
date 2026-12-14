@@ -28,6 +28,10 @@ const (
 	// deleteWaitTimeout is how long the destroy check waits for a delete
 	// request. A cluster delete in lab takes a few minutes.
 	deleteWaitTimeout = 30 * time.Minute
+
+	// activeWaitTimeout is how long a check waits for the API to see that
+	// the peer account accepted a VPC peering.
+	activeWaitTimeout = 15 * time.Minute
 )
 
 // NewClient returns a client for the API in SCYLLADB_CLOUD_ENDPOINT, with the
