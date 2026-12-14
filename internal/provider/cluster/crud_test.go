@@ -268,6 +268,32 @@ func TestReadCluster(t *testing.T) {
 	}
 }
 
+// The API lists the vector search nodes of a cluster in its nodes, without
+// a status, a DNS name or a private IP. The node lists must not get an empty
+// string for them.
+func TestReadClusterSkipsVectorSearchNodes(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	cl := scyllatest.Cluster(3)
+	cl.Nodes = scyllatest.Nodes(cl.ID, 1)
+	node := cl.Nodes[0]
+	serveCluster(srv, cl)
+	vectorSearchNode := map[string]any{"id": 400, "nodeType": "vector-search", "publicIp": "203.0.113.1"}
+	srv.Reply(http.MethodGet, clusterPath, map[string]any{"cluster": struct {
+		model.Cluster
+		Nodes []any `json:"nodes"`
+	}{*cl, []any{node, vectorSearchNode}}})
+
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
+	require.False(t, diags.HasError(), "%v", diags)
+
+	for name, want := range map[string]string{"node_dns_names": node.DNS, "node_private_ips": node.PrivateIP} {
+		require.Equal(t, "1", state.Attributes[name+".#"], name)
+		require.Equal(t, want, state.Attributes[fmt.Sprintf("%s.%d", name, schema.HashString(want))], name)
+	}
+}
+
 // Read waits for a create that is still running, for example after an
 // interrupted apply.
 func TestReadClusterWaitsForCreate(t *testing.T) {
