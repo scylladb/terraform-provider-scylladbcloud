@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/providertest"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -156,8 +157,8 @@ func TestCreateConnectionErrors(t *testing.T) {
 		{
 			name:       "unknown datacenter",
 			datacenter: "GCP_US_CENTRAL_1",
-			wantErr: "the cluster has no datacenter \"GCP_US_CENTRAL_1\"\n\n" +
-				`Set "datacenter" to the name of a datacenter of the cluster.`,
+			wantErr: "unknown datacenter \"GCP_US_CENTRAL_1\" for cluster 3, expected one of: AWS_US_EAST_1\n\n" +
+				diagerr.Configure,
 		},
 		{
 			name:       "API rejects the create",

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/datacenter"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
@@ -162,19 +163,13 @@ func resourceVPCPeeringCreate(ctx context.Context, d *schema.ResourceData, meta 
 		}
 		clusterID = d.Get("cluster_id").(int)
 		p         *scylla.CloudProvider
-		dc        *model.Datacenter
 	)
 
 	const failed = "Cannot create a VPC peering for cluster %d"
 
-	dcs, err := c.ListDataCenters(ctx, int64(clusterID))
+	dc, err := datacenter.Lookup(ctx, c, int64(clusterID), dcName)
 	if err != nil {
 		return diagerr.Errorf(err, failed, clusterID)
-	}
-
-	if dc = findDatacenter(dcs, dcName); dc == nil {
-		return diagerr.WithAction(fmt.Errorf("the cluster has no datacenter %q", dcName),
-			`Set "datacenter" to the name of a datacenter of the cluster.`, failed, clusterID)
 	}
 
 	r.DatacenterID = dc.ID
@@ -692,7 +687,7 @@ func requireGCPDatacenter(ctx context.Context, d *schema.ResourceDiff, c *scylla
 	dc := &dcs[0]
 	if d.NewValueKnown("datacenter") {
 		name := d.Get("datacenter").(string)
-		if dc = findDatacenter(dcs, name); dc == nil {
+		if dc = datacenter.Find(dcs, name); dc == nil {
 			return fmt.Errorf("unable to find %q datacenter", name)
 		}
 	}
@@ -706,18 +701,6 @@ func requireGCPDatacenter(ctx context.Context, d *schema.ResourceDiff, c *scylla
 	}
 
 	return nil
-}
-
-// findDatacenter returns the datacenter named name in any letter case, or nil.
-func findDatacenter(dcs []model.Datacenter, name string) *model.Datacenter {
-	i := slices.IndexFunc(dcs, func(dc model.Datacenter) bool {
-		return strings.EqualFold(dc.Name, name)
-	})
-	if i < 0 {
-		return nil
-	}
-
-	return &dcs[i]
 }
 
 func noDefaultCIDRError(region string) error {
