@@ -465,7 +465,7 @@ func TestConnectionConfigErrors(t *testing.T) {
     tgwid = "tgw-1"
   }
 }
-`, err: `type "AWS_PRIVATE_LINK" is not supported by scylladbcloud_cluster_connection`},
+`, err: `type "AWS_PRIVATE_LINK" is not supported by scylladbcloud_cluster_connection, expected one of: AWS_TGW_ATTACHMENT, AWS_VPC_PEERING, GCP_VPC_PEERING`},
 		{name: "type GCP_PRIVATE_SERVICE_CONNECT", config: `resource "scylladbcloud_cluster_connection" "test" {
   cluster_id = 1
   datacenter = "GCP_US_EAST1"
@@ -475,7 +475,7 @@ func TestConnectionConfigErrors(t *testing.T) {
     tgwid = "tgw-1"
   }
 }
-`, err: `type "GCP_PRIVATE_SERVICE_CONNECT" is not supported by scylladbcloud_cluster_connection`},
+`, err: `type "GCP_PRIVATE_SERVICE_CONNECT" is not supported by scylladbcloud_cluster_connection, expected one of: AWS_TGW_ATTACHMENT, AWS_VPC_PEERING, GCP_VPC_PEERING`},
 		{name: "unknown type", config: `resource "scylladbcloud_cluster_connection" "test" {
   cluster_id = 1
   datacenter = "AWS_US_EAST_1"

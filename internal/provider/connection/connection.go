@@ -378,14 +378,16 @@ func checkDatacenter(ctx context.Context, d *schema.ResourceDiff, meta any) erro
 	return fmt.Errorf("unknown datacenter %q for cluster %d, expected one of: %s", dcName, clusterID, strings.Join(names, ", "))
 }
 
-// connectionTypes are the types that the resource supports. The API also has
-// the private connection types AWS_PRIVATE_LINK and
-// GCP_PRIVATE_SERVICE_CONNECT.
+// connectionTypes are the types that the resource supports.
 var connectionTypes = []string{"AWS_TGW_ATTACHMENT", "AWS_VPC_PEERING", "GCP_VPC_PEERING"}
+
+// privateConnectionTypes are the types that the API has and the resource does
+// not support.
+var privateConnectionTypes = []string{"AWS_PRIVATE_LINK", "GCP_PRIVATE_SERVICE_CONNECT"}
 
 func checkConnectionType(connType string) error {
 	switch {
-	case connType == "AWS_PRIVATE_LINK", connType == "GCP_PRIVATE_SERVICE_CONNECT":
+	case slices.Contains(privateConnectionTypes, connType):
 		return fmt.Errorf("type %q is not supported by scylladbcloud_cluster_connection", connType)
 	case !slices.Contains(connectionTypes, connType):
 		return fmt.Errorf("unknown type %q, expected one of: %s", connType, strings.Join(connectionTypes, ", "))
@@ -393,9 +395,16 @@ func checkConnectionType(connType string) error {
 	return nil
 }
 
+// validateConnectionType adds the supported types to the error for a private
+// type. The import does not add them, because the user cannot change the type
+// of a connection that exists.
 func validateConnectionType(v any, _ cty.Path) diag.Diagnostics {
 	connType, _ := v.(string)
-	return diag.FromErr(checkConnectionType(connType))
+	err := checkConnectionType(connType)
+	if slices.Contains(privateConnectionTypes, connType) {
+		err = fmt.Errorf("%w, expected one of: %s", err, strings.Join(connectionTypes, ", "))
+	}
+	return diag.FromErr(err)
 }
 
 var (
