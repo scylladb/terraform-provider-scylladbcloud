@@ -12,6 +12,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/serverless"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/stack"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/vectorsearch"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/vpcpeering"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	v2scylla "github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/v2"
@@ -107,6 +108,7 @@ func New(context.Context) *schema.Provider {
 			"scylladbcloud_vpc_peering":        requireMetadata(vpcpeering.ResourceVPCPeering()),
 			"scylladbcloud_serverless_cluster": requireMetadata(serverless.ResourceServerlessCluster()),
 			"scylladbcloud_cluster_connection": requireMetadata(connection.ResourceClusterConnection()),
+			"scylladbcloud_vector_search":      requireMetadata(vectorsearch.ResourceVectorSearch()),
 			// The internal Stacks automation uses this resource with
 			// metadata = false. It sends no request with the account ID.
 			"scylladbcloud_stack": stack.ResourceStack(),
