@@ -47,6 +47,11 @@ func TestAccScyllaDBCloudCluster_planRefusesInvalidValues(t *testing.T) {
 			ConfigVariables: with("allowlist_cidr", config.StringVariable("192.0.2.1")),
 			ExpectError:     regexp.MustCompile(`expected "cidr_block" to be a valid CIDR Value`),
 		},
+		{
+			// The API cannot turn encryption off.
+			ConfigVariables: with("client_encryption_mode", config.StringVariable("disabled")),
+			ExpectError:     regexp.MustCompile(`expected client_encryption_mode to be one of \["required" "optional"\], got disabled`),
+		},
 	}
 	for i := range steps {
 		steps[i].ConfigDirectory = testAccClusterDir
