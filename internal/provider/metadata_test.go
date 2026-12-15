@@ -78,6 +78,8 @@ var metadataOffAttrs = map[string]map[string]any{
 	"data.scylladbcloud_vector_search_node_types": {"cloud": "AWS", "region": scyllatest.AWSRegion},
 	"data.scylladbcloud_scylla_versions":          {},
 	"data.scylladbcloud_availability_zones":       {"cloud": "AWS", "region": scyllatest.AWSRegion},
+	"data.scylladbcloud_account":                  {},
+	"data.scylladbcloud_account_certificate":      {},
 }
 
 // configureWithoutMetadata configures the provider with metadata = false

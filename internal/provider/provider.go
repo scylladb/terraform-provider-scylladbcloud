@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/account"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/allowlistrule"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cluster"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/connection"
@@ -109,6 +110,8 @@ func New(context.Context) *schema.Provider {
 			"scylladbcloud_vector_search_node_types": requireMetadataDataSource(deployment.DataSourceVectorSearchNodeTypes()),
 			"scylladbcloud_scylla_versions":          requireMetadataDataSource(deployment.DataSourceScyllaVersions()),
 			"scylladbcloud_availability_zones":       requireMetadataDataSource(deployment.DataSourceAvailabilityZones()),
+			"scylladbcloud_account":                  requireMetadataDataSource(account.DataSourceAccount()),
+			"scylladbcloud_account_certificate":      requireMetadataDataSource(account.DataSourceAccountCertificate()),
 		},
 
 		ResourcesMap: map[string]*schema.Resource{

@@ -125,6 +125,18 @@ func (c *Client) GetCluster(ctx context.Context, clusterID int64) (*model.Cluste
 	return cluster, nil
 }
 
+// GetAccountCertificate returns the CA certificate of the account. An
+// account has one only if ScyllaDB Cloud made it. Without it, the API sends
+// UNKNOWN_ERROR.
+func (c *Client) GetAccountCertificate(ctx context.Context) (*model.CACertificate, error) {
+	var result model.CACertificate
+	path := fmt.Sprintf("/account/%d/certificate", c.AccountID)
+	if err := c.get(ctx, path, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (c *Client) GetClusterCertificate(ctx context.Context, clusterID int64) (*model.CACertificate, error) {
 	var result model.CACertificate
 

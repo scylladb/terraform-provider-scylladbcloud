@@ -134,6 +134,13 @@ func IsVectorSearchEnabledErr(err error) bool {
 	return hasCode(err, "046115")
 }
 
+// IsUnknownErr reports whether err is the API error UNKNOWN_ERROR. The API
+// sends it, with no code, for an error that it does not name.
+func IsUnknownErr(err error) bool {
+	e := new(APIError)
+	return errors.As(err, &e) && e.Message == "UNKNOWN_ERROR"
+}
+
 func hasCode(err error, code string) bool {
 	e := new(APIError)
 	return errors.As(err, &e) && e.Code == code
