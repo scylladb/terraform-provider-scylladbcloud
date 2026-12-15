@@ -42,9 +42,13 @@ func (c *Client) ListScyllaVersions(ctx context.Context) (*model.ScyllaVersions,
 }
 
 func (c *Client) ListCloudProviderInstancesPerRegion(ctx context.Context, providerID int64, regionID int64) ([]model.CloudProviderInstance, error) {
+	return c.listInstances(ctx, providerID, regionID)
+}
+
+func (c *Client) listInstances(ctx context.Context, providerID, regionID int64, query ...string) ([]model.CloudProviderInstance, error) {
 	var result model.CloudProviderInstances
 	path := fmt.Sprintf("/deployment/cloud-provider/%d/region/%d", providerID, regionID)
-	if err := c.get(ctx, path, &result); err != nil {
+	if err := c.get(ctx, path, &result, query...); err != nil {
 		return nil, err
 	}
 	return result.Instances, nil
@@ -160,23 +164,15 @@ func (c *Client) CreateCluster(ctx context.Context, req *model.ClusterCreateRequ
 }
 
 func (c *Client) DeleteCluster(ctx context.Context, clusterID int64, clusterName string, backupRetentionDays int) (*model.ClusterRequest, error) {
-	var result model.ClusterRequest
-
 	path := fmt.Sprintf("/account/%d/cluster/%d/delete", c.AccountID, clusterID)
 	data := map[string]interface{}{
 		"clusterName":         clusterName,
 		"backupRetentionDays": backupRetentionDays,
 	}
-
-	if err := c.post(ctx, path, data, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.queueRequest(ctx, http.MethodPost, path, data)
 }
 
 func (c *Client) ResizeCluster(ctx context.Context, clusterID int64, dcID int64, instanceTypeID int64, wantedNodes int) (*model.ClusterRequest, error) {
-	var result model.ClusterRequest
-
 	path := fmt.Sprintf("/account/%d/cluster/%d/resize", c.AccountID, clusterID)
 	data := map[string]interface{}{
 		"dcNodes": []map[string]interface{}{
@@ -187,37 +183,22 @@ func (c *Client) ResizeCluster(ctx context.Context, clusterID int64, dcID int64,
 			},
 		},
 	}
-
-	if err := c.post(ctx, path, data, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.queueRequest(ctx, http.MethodPost, path, data)
 }
 
 // RenameCluster sends a request to rename the cluster. The cluster must be
-// ACTIVE. Each call that the API accepts queues a new rename request, so the
-// call uses RetryOnce, as post does.
+// ACTIVE.
 func (c *Client) RenameCluster(ctx context.Context, clusterID int64, name string) (*model.ClusterRequest, error) {
-	var result model.ClusterRequest
-
 	path := fmt.Sprintf("/account/%d/cluster/%d/name", c.AccountID, clusterID)
-	if err := c.retryCall(ctx, c.RetryOnce, http.MethodPatch, path, map[string]string{"name": name}, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.queueRequest(ctx, http.MethodPatch, path, map[string]string{"name": name})
 }
 
 // SetClientEncryptionMode sends a request to set the client-to-node
 // encryption mode of the cluster to "encrypted" or "both". The API refuses
 // the current mode.
 func (c *Client) SetClientEncryptionMode(ctx context.Context, clusterID int64, mode string) (*model.ClusterRequest, error) {
-	var result model.ClusterRequest
-
 	path := fmt.Sprintf("/account/%d/cluster/%d/encryption/mode", c.AccountID, clusterID)
-	if err := c.retryCall(ctx, c.RetryOnce, http.MethodPut, path, map[string]string{"mode": mode}, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.queueRequest(ctx, http.MethodPut, path, map[string]string{"mode": mode})
 }
 
 func (c *Client) UpdateDcScalingPolicy(ctx context.Context, clusterID, dcID int64, scaling *model.Scaling) (*model.ClusterRequest, error) {

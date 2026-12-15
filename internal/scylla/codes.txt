@@ -98,6 +98,30 @@
 0420002	General error getting datacenter info
 0420004	Datacenter not found
 0420005	Datacenter does not belong to cluster
+046101	Invalid vector search configuration
+046102	Vector search is already installed
+046103	Vector search is not supported on this cluster
+046104	Invalid instance type for vector search
+046105	Only one vector search instance is allowed per availability zone
+046106	At least one node is required for vector search to operate
+046107	Too many vector search nodes specified for the rack
+046108	Invalid rack specified
+046109	Datacenter is not active
+046110	Mutually exclusive parameters provided
+046111	Too many vector search nodes specified for the datacenter
+046113	The specified instance type is not eligible for free tier clusters with vector search
+046114	The specified number of vector-search nodes is not eligible for free tier clusters
+046115	Vector search is already enabled in this datacenter
+046116	Vector search is not supported with alternator API for this Scylla version
+046117	The selected instance type is not offered in the availability zones of this datacenter's racks
+046201	Vector search is not supported on this cluster
+046202	Datacenter is not active
+046203	Invalid instance type for vector search
+046204	Vector search node count must be greater than zero
+046205	Too many vector search nodes specified for the datacenter
+046206	Free tier clusters cannot use vector search
+046207	The selected instance type is not offered in the availability zones of this datacenter's racks
+046301	General error getting vector search information
 070001	The cloud account is deleted
 070003	The API cannot read the cloud account
 070101	Error listing the cloud accounts

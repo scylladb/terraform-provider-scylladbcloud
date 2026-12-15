@@ -171,7 +171,7 @@ func TestResourceVPCPeeringCreate(t *testing.T) {
 			datacenter: "DC2",
 			region:     "us-east-1",
 			cidrs:      []any{"192.168.0.0/16"},
-			wantErr:    "the cluster has no datacenter \"DC2\"\n\n" + `Set "datacenter" to the name of a datacenter of the cluster.`,
+			wantErr:    "unknown datacenter \"DC2\" for cluster 42, expected one of: DC1\n\n" + diagerr.Configure,
 		},
 	}
 

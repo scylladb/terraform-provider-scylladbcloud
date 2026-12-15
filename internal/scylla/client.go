@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	v2scylla "github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/v2"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/tfcontext"
 
@@ -277,6 +278,17 @@ func (c *Client) delete(ctx context.Context, path string, resultType interface{}
 
 func (c *Client) put(ctx context.Context, path string, requestBody, resultType interface{}) error {
 	return c.retryCall(ctx, c.Retry, http.MethodPut, path, requestBody, resultType)
+}
+
+// queueRequest sends a call that queues a cluster request, and returns the
+// request. It uses RetryOnce, because each call that the API accepts queues
+// a new request.
+func (c *Client) queueRequest(ctx context.Context, method, path string, requestBody any) (*model.ClusterRequest, error) {
+	var result model.ClusterRequest
+	if err := c.retryCall(ctx, c.RetryOnce, method, path, requestBody, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (c *Client) findAndSaveAccountID(ctx context.Context) error {

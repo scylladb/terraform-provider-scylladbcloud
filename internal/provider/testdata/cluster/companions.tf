@@ -2,7 +2,7 @@
 # variables, so that it can check them without a cluster of its own. Each
 # cluster costs about 25 minutes. By default, none of them exists.
 # testdata/cluster_last_release has a copy of this file. Keep the two the
-# same.
+# same, except for the resources that the last release does not have.
 
 variable "allowlist_cidr" {
   type    = string
@@ -79,4 +79,23 @@ resource "scylladbcloud_cluster_connection" "test" {
     tgwid  = var.tgw.id
     ramarn = var.tgw.ram_arn
   }
+}
+
+# Vector search nodes in the datacenter of the cluster. The last release
+# does not have this resource.
+variable "vector_search" {
+  type = object({
+    node_count = number
+    node_type  = string
+  })
+  default = null
+}
+
+resource "scylladbcloud_vector_search" "test" {
+  count = var.vector_search == null ? 0 : 1
+
+  cluster_id = scylladbcloud_cluster.test.cluster_id
+  datacenter = scylladbcloud_cluster.test.datacenter
+  node_count = var.vector_search.node_count
+  node_type  = var.vector_search.node_type
 }

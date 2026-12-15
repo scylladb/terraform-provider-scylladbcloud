@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/datacenter"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/schemautils"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
@@ -81,7 +82,7 @@ func ResourceClusterConnection() *schema.Resource {
 		},
 
 		CustomizeDiff: customdiff.All(
-			checkDatacenter,
+			datacenter.Check,
 			// A PUT makes new cloud objects with a new external ID.
 			customdiff.ComputedIf("external_id", func(_ context.Context, d *schema.ResourceDiff, _ any) bool {
 				return d.Id() != "" && usesPUT(d)
@@ -272,15 +273,9 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 
 	const failed = "Cannot create a cluster connection for cluster %d"
 
-	dcs, err := c.ListDataCenters(ctx, int64(clusterID))
+	dc, err := datacenter.Lookup(ctx, c, int64(clusterID), dcName)
 	if err != nil {
 		return diagerr.Errorf(err, failed, clusterID)
-	}
-
-	dc := findDatacenter(dcs, dcName)
-	if dc == nil {
-		return diagerr.WithAction(fmt.Errorf("the cluster has no datacenter %q", dcName),
-			`Set "datacenter" to the name of a datacenter of the cluster.`, failed, clusterID)
 	}
 	r.ClusterDCID = dc.ID
 	p = c.Meta.ProviderByID(dc.CloudProviderID)
@@ -330,52 +325,6 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	s.Set("external_id", conn.ExternalID)
 	s.Set("status", conn.Status)
 	return diagerr.Internal(s.Err())
-}
-
-// findDatacenter returns the datacenter of dcs with the name name, in any
-// letter case, or nil.
-func findDatacenter(dcs []model.Datacenter, name string) *model.Datacenter {
-	for i := range dcs {
-		if strings.EqualFold(dcs[i].Name, name) {
-			return &dcs[i]
-		}
-	}
-	return nil
-}
-
-// checkDatacenter checks that the cluster has the configured datacenter. It
-// checks only a new connection. A change of cluster_id or datacenter
-// replaces the connection, and Terraform plans the new connection again as a
-// create. It does no check when the plan does not know cluster_id or
-// datacenter, for example for a cluster that the apply creates. Unit tests
-// that plan without a client get no check.
-func checkDatacenter(ctx context.Context, d *schema.ResourceDiff, meta any) error {
-	c, _ := meta.(*scylla.Client)
-	config := d.GetRawConfig()
-	if c == nil || config.IsNull() || !config.IsKnown() || d.Id() != "" {
-		return nil
-	}
-
-	clusterIDVal, dcNameVal := config.GetAttr("cluster_id"), config.GetAttr("datacenter")
-	if !clusterIDVal.IsKnown() || clusterIDVal.IsNull() || !dcNameVal.IsKnown() || dcNameVal.IsNull() {
-		return nil
-	}
-	clusterID, _ := clusterIDVal.AsBigFloat().Int64()
-	dcName := dcNameVal.AsString()
-
-	dcs, err := c.ListDataCenters(ctx, clusterID)
-	if err != nil {
-		return fmt.Errorf("cannot read the datacenters of cluster %d: %w", clusterID, err)
-	}
-
-	if findDatacenter(dcs, dcName) != nil {
-		return nil
-	}
-	names := make([]string, 0, len(dcs))
-	for _, dc := range dcs {
-		names = append(names, dc.Name)
-	}
-	return fmt.Errorf("unknown datacenter %q for cluster %d, expected one of: %s", dcName, clusterID, strings.Join(names, ", "))
 }
 
 // connectionTypes are the types that the resource supports.

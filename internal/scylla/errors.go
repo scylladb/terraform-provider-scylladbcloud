@@ -112,6 +112,33 @@ func IsEncryptionDisabledErr(err error) bool {
 	return false
 }
 
+// IsDatacenterNotFoundErr reports whether err is API error 0420004:
+// "Datacenter not found". The API sends it for a datacenter ID that it does
+// not have.
+func IsDatacenterNotFoundErr(err error) bool {
+	return hasCode(err, "0420004")
+}
+
+// IsVectorSearchInstalledErr reports whether err is API error 046102: "Vector
+// search is already installed". The API sends it for an install in a
+// datacenter that has active vector search nodes.
+func IsVectorSearchInstalledErr(err error) bool {
+	return hasCode(err, "046102")
+}
+
+// IsVectorSearchEnabledErr reports whether err is API error 046115: "Vector
+// search is already enabled in this datacenter". The API sends it for an
+// install in a datacenter that has vector search turned on, also when it has
+// no nodes.
+func IsVectorSearchEnabledErr(err error) bool {
+	return hasCode(err, "046115")
+}
+
+func hasCode(err error, code string) bool {
+	e := new(APIError)
+	return errors.As(err, &e) && e.Code == code
+}
+
 func IsNotFound(err error) bool {
 	if e := new(APIError); errors.As(err, &e) && e.StatusCode == http.StatusNotFound {
 		return true

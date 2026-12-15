@@ -127,10 +127,9 @@ func (c *Client) connectionRequest(
 	connectionID int64,
 	reqBody any,
 ) (int64, error) {
-	var result model.ClusterRequest
-
 	path := fmt.Sprintf(connectionsPath+"/%d", c.AccountID, clusterID, connectionID)
-	if err := c.retryCall(ctx, c.RetryOnce, method, path, reqBody, &result); err != nil {
+	result, err := c.queueRequest(ctx, method, path, reqBody)
+	if err != nil {
 		return 0, err
 	}
 

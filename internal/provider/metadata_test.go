@@ -54,6 +54,12 @@ var metadataOffAttrs = map[string]map[string]any{
 		"cidrlist":   []any{"10.0.0.0/16"},
 		"data":       map[string]any{"tgwid": "tgw-1", "ramarn": "arn:aws:ram::1:resource-share/1"},
 	},
+	"scylladbcloud_vector_search": {
+		"cluster_id": 3,
+		"datacenter": "AWS_US_EAST_1",
+		"node_count": 2,
+		"node_type":  "r7g.large",
+	},
 	"scylladbcloud_cql_auth": {
 		"cluster_id": 3,
 	},
