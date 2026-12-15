@@ -358,16 +358,14 @@ func TestConnectionDatacenterCase(t *testing.T) {
 			config := connectionConfig()
 			config["datacenter"] = "aws_us_east_1"
 
-			xfail.Run(t, "datacenter letter case is ignored", func(t *xfail.T) {
-				state, diags := providertest.Read(t, ResourceClusterConnection(), c,
-					providertest.State("9", map[string]string{"cluster_id": "3", "datacenter": tt.stateDC}))
-				require.False(t, diags.HasError(), "%v", diags)
-				require.Equal(t, tt.stateDC, state.Attributes["datacenter"])
+			state, diags := providertest.Read(t, ResourceClusterConnection(), c,
+				providertest.State("9", map[string]string{"cluster_id": "3", "datacenter": tt.stateDC}))
+			require.False(t, diags.HasError(), "%v", diags)
+			require.Equal(t, tt.stateDC, state.Attributes["datacenter"])
 
-				diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
-				require.NoError(t, err)
-				require.True(t, diff == nil || diff.Empty(), "unexpected change: %v", diff)
-			})
+			diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
+			require.NoError(t, err)
+			require.True(t, diff == nil || diff.Empty(), "unexpected change: %v", diff)
 		})
 	}
 }
