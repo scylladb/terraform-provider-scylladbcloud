@@ -58,6 +58,7 @@ func TestValidateScalingTargetUtilizationDiag(t *testing.T) {
 		{name: "negative", value: -0.1},
 		{name: "above one", value: 1.1},
 		{name: "above max", value: 1.0},
+		{name: "valid min", value: 0.7, valid: true},
 		{name: "valid fractional", value: 0.75, valid: true},
 		{name: "valid max", value: 0.9, valid: true},
 	}

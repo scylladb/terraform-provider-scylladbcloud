@@ -228,6 +228,15 @@ func TestClusterConfigErrors(t *testing.T) {
     }
   }
 `), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0`},
+		{name: "target_utilization below 0.7", config: clusterConfig(scalingBody + `
+  scaling {
+    instance_families = ["i8g"]
+    storage_policy {
+      min_gb             = 100
+      target_utilization = 0.5
+    }
+  }
+`), err: `target_utilization must be between 0.7 and 0.9, got 0.5`, xfail: "plan refuses target_utilization below 0.7"},
 		{name: "target_utilization above 0.9", config: clusterConfig(scalingBody + `
   scaling {
     instance_families = ["i8g"]
