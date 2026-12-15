@@ -1,0 +1,3 @@
+```release-note:bug
+resource/scylladbcloud_cluster: Refuse a `target_utilization` below 0.7 at plan time instead of at apply
+```
