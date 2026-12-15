@@ -1,0 +1,7 @@
+```release-note:new-data-source
+scylladbcloud_account
+```
+
+```release-note:new-data-source
+scylladbcloud_account_certificate
+```
