@@ -63,6 +63,10 @@ var metadataOffAttrs = map[string]map[string]any{
 	"scylladbcloud_notification_emails": {
 		"emails": []any{"ops@example.com"},
 	},
+	"data.scylladbcloud_cluster": {
+		"cluster_id": 3,
+	},
+	"data.scylladbcloud_clusters": {},
 	"data.scylladbcloud_cql_auth": {
 		"cluster_id": 3,
 	},
