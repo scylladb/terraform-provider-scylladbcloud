@@ -116,7 +116,7 @@ resource "google_compute_network_peering" "app" {
 ### Optional
 
 - `allow_cql` (Boolean) Whether to allow CQL traffic. A new peering allows it if the configuration does not set this argument. Changing it replaces the peering.
-- `peer_cidr_blocks` (List of String) Peer VPC CIDR block list, not empty. Required for AWS. For GCP, it defaults to the auto mode subnet range of `peer_region` when the plan knows `peer_region` and `cluster_id` and the provider has a default CIDR block for that region, and it is required otherwise. Without it, a configuration that fails this check also fails `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. Changing it replaces the peering.
+- `peer_cidr_blocks` (List of String) Peer VPC CIDR block list, not empty. Required for AWS. For GCP, it defaults to the auto mode subnet range of `peer_region` when the plan knows `peer_region` and `cluster_id` and the provider has a default CIDR block for that region, and it is required otherwise. Without it, a configuration that fails this check also fails `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. The order of the blocks is not a change. When `allow_cql` is true and the peer side accepted the peering, a change updates the peering in place, and the connection stays up. When `allow_cql` is false, or the peer side did not accept the peering, a change replaces the peering.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
@@ -161,7 +161,7 @@ terraform plan
 # Keep peer_cidr_blocks in the configuration of an AWS peering, and of a GCP
 # peering with custom CIDR blocks. Without the list, the next plan fails for
 # AWS. For GCP, it fails when the provider has no default CIDR block for the
-# region, and otherwise replaces the peering with one on that block. Before
-# it plans the replacement, it checks that the cluster is on GCP and, when
+# region, and otherwise changes the CIDR blocks of the peering to that block.
+# Before it plans the change, it checks that the cluster is on GCP and, when
 # the plan knows the datacenter name, that the cluster has that datacenter.
 ```

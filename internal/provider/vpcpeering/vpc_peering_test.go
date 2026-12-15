@@ -493,7 +493,8 @@ func proposedNewState(prior, config cty.Value) cty.Value {
 }
 
 // newDatacentersAPI returns a fake API with the datacenters of clusters 42
-// and 43 on cloud, and the number of requests for them.
+// and 43 on cloud, and the number of requests for them. It also has the
+// ACTIVE peering 9 of cluster 42.
 func newDatacentersAPI(t *testing.T, cloud int) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 
@@ -504,6 +505,8 @@ func newDatacentersAPI(t *testing.T, cloud int) (*httptest.Server, *atomic.Int32
 		case "GET /account/7/cluster/42/dcs", "GET /account/7/cluster/43/dcs":
 			lookups.Add(1)
 			_, _ = fmt.Fprintf(w, `{"data":{"dataCenters":[{"id":5,"Name":"DC1","CloudProviderID":%d}]}}`, cloud)
+		case "GET /account/7/cluster/42/network/vpc/peer/9":
+			_, _ = w.Write([]byte(`{"data":{"id":9,"externalId":"pcx-1","status":"ACTIVE"}}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -575,8 +578,10 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 		// forceReplace replaces the peering as terraform plan -replace does.
 		forceReplace bool
 		wantReplace  bool
-		wantCIDRs    cty.Value
-		wantErr      string
+		// wantUpdate is a change in place.
+		wantUpdate bool
+		wantCIDRs  cty.Value
+		wantErr    string
 		// wantLookups is the number of reads of the cluster datacenters.
 		wantLookups int
 	}{
@@ -596,11 +601,10 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 			wantCIDRs: cidrList("10.128.0.0/20"),
 		},
 		{
-			// Only the new peering of the replacement is checked.
 			name:        "custom GCP CIDR blocks removed from the configuration",
 			prior:       testState("us-central1", "10.10.0.0/16"),
 			config:      gcpConfig,
-			wantReplace: true,
+			wantUpdate:  true,
 			wantCIDRs:   cidrList("10.128.0.0/20"),
 			wantLookups: 1,
 		},
@@ -618,12 +622,14 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 		},
 		{
 			// The new peering must not keep the default of the old region.
+			// The plan of the old peering and the plan of the new one check
+			// the new default.
 			name:        "GCP region change without CIDR blocks",
 			prior:       gcpState,
 			config:      with(gcpConfig, "peer_region", cty.StringVal("europe-west1")),
 			wantReplace: true,
 			wantCIDRs:   cidrList("10.132.0.0/20"),
-			wantLookups: 1,
+			wantLookups: 2,
 		},
 		{
 			name:        "GCP region change with CIDR blocks",
@@ -639,20 +645,50 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 			wantCIDRs: cidrList("192.168.0.0/16"),
 		},
 		{
-			name:        "other CIDR blocks",
-			prior:       awsState,
-			config:      with(awsConfig, "peer_cidr_blocks", cidrList("192.168.1.0/24")),
+			name:       "other CIDR blocks",
+			prior:      awsState,
+			config:     with(awsConfig, "peer_cidr_blocks", cidrList("192.168.1.0/24")),
+			wantUpdate: true,
+			wantCIDRs:  cidrList("192.168.1.0/24"),
+		},
+		{
+			name:      "same CIDR blocks in another order",
+			prior:     testState("us-east-1", "192.168.0.0/16", "10.1.0.0/16"),
+			config:    with(awsConfig, "peer_cidr_blocks", cidrList("10.1.0.0/16", "192.168.0.0/16")),
+			wantCIDRs: cidrList("192.168.0.0/16", "10.1.0.0/16"),
+		},
+		{
+			name:      "same CIDR blocks in another order without allow_cql",
+			prior:     with(testState("us-east-1", "192.168.0.0/16", "10.1.0.0/16"), "allow_cql", cty.False),
+			config:    with(with(awsConfig, "allow_cql", cty.False), "peer_cidr_blocks", cidrList("10.1.0.0/16", "192.168.0.0/16")),
+			wantCIDRs: cidrList("192.168.0.0/16", "10.1.0.0/16"),
+		},
+		{
+			// An update would allow CQL traffic from the new CIDR blocks.
+			name:        "other CIDR blocks without allow_cql",
+			prior:       with(awsState, "allow_cql", cty.False),
+			config:      with(with(awsConfig, "allow_cql", cty.False), "peer_cidr_blocks", cidrList("192.168.1.0/24")),
 			wantReplace: true,
 			wantCIDRs:   cidrList("192.168.1.0/24"),
 		},
 		{
+			// The update to the default must not put a GCP range on an AWS
+			// peering, as no replacement plans a new peering.
+			name:        "custom CIDR blocks removed on an AWS cluster",
+			cloud:       testCloudAWS,
+			prior:       testState("us-central1", "10.10.0.0/16"),
+			config:      gcpConfig,
+			wantErr:     `"peer_cidr_blocks" is required: cluster 42 is on AWS`,
+			wantLookups: 1,
+		},
+		{
 			// An explicit unknown list stays unknown, it takes neither the
 			// default nor the prior CIDR blocks.
-			name:        "CIDR blocks known after apply",
-			prior:       gcpState,
-			config:      with(gcpConfig, "peer_cidr_blocks", cty.UnknownVal(cty.List(cty.String))),
-			wantReplace: true,
-			wantCIDRs:   cty.UnknownVal(cty.List(cty.String)),
+			name:       "CIDR blocks known after apply",
+			prior:      gcpState,
+			config:     with(gcpConfig, "peer_cidr_blocks", cty.UnknownVal(cty.List(cty.String))),
+			wantUpdate: true,
+			wantCIDRs:  cty.UnknownVal(cty.List(cty.String)),
 		},
 		{
 			name:        "region and CIDR blocks known after apply",
@@ -729,10 +765,9 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 			wantCIDRs: cty.UnknownVal(cty.List(cty.String)),
 		},
 		{
-			// The SDK plans a list with an unknown element as unknown.
 			name:      "new peering with a CIDR block known after apply",
 			config:    with(gcpConfig, "peer_cidr_blocks", cty.ListVal([]cty.Value{cty.UnknownVal(cty.String)})),
-			wantCIDRs: cty.UnknownVal(cty.List(cty.String)),
+			wantCIDRs: cty.ListVal([]cty.Value{cty.UnknownVal(cty.String)}),
 		},
 		{
 			name:    "new peering in a region known after apply without CIDR blocks",
@@ -835,9 +870,14 @@ func TestResourceVPCPeeringPlan(t *testing.T) {
 			got := planned.GetAttr("peer_cidr_blocks")
 			require.True(t, tt.wantCIDRs.RawEquals(got), "peer_cidr_blocks: want %#v, got %#v", tt.wantCIDRs, got)
 
-			// An existing peering that is not replaced has no change at all.
+			// An existing peering that is not replaced changes only in its
+			// CIDR blocks, and only in an update.
 			if tt.prior != nil && !tt.wantReplace {
-				require.True(t, prior.RawEquals(planned), "unexpected change:\nprior   %#v\nplanned %#v", prior, planned)
+				want := prior
+				if tt.wantUpdate {
+					want = testPeering(with(tt.prior, "peer_cidr_blocks", tt.wantCIDRs))
+				}
+				require.True(t, want.RawEquals(planned), "unexpected change:\nwant    %#v\nplanned %#v", want, planned)
 			}
 		})
 	}

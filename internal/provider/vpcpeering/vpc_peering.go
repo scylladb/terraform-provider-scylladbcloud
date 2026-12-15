@@ -48,6 +48,7 @@ func ResourceVPCPeering() *schema.Resource {
 	return &schema.Resource{
 		CreateContext: resourceVPCPeeringCreate,
 		ReadContext:   resourceVPCPeeringRead,
+		UpdateContext: resourceVPCPeeringUpdate,
 		DeleteContext: resourceVPCPeeringDelete,
 
 		Importer: &schema.ResourceImporter{
@@ -56,13 +57,11 @@ func ResourceVPCPeering() *schema.Resource {
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(vpcPeeringRetryTimeout),
-			// Unused, as every change replaces the peering. It stays so
-			// that configurations that set it stay valid.
 			Update: schema.DefaultTimeout(vpcPeeringRetryTimeout),
 			Delete: schema.DefaultTimeout(vpcPeeringDeleteTimeout),
 		},
 
-		CustomizeDiff: customdiff.All(planAllowCQL, resourceVPCPeeringCustomizeDiff),
+		CustomizeDiff: customdiff.All(planAllowCQL, resourceVPCPeeringCustomizeDiff, planCIDRChange),
 
 		SchemaVersion: 1,
 
@@ -96,12 +95,12 @@ func ResourceVPCPeering() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"peer_cidr_blocks": {
-				Description: "Peer VPC CIDR block list, not empty. Required for AWS. For GCP, it defaults to the auto mode subnet range of `peer_region` when the plan knows `peer_region` and `cluster_id` and the provider has a default CIDR block for that region, and it is required otherwise. Without it, a configuration that fails this check also fails `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. Changing it replaces the peering.",
-				Optional:    true,
-				Computed:    true,
-				ForceNew:    true,
-				MinItems:    1,
-				Type:        schema.TypeList,
+				Description:      "Peer VPC CIDR block list, not empty. Required for AWS. For GCP, it defaults to the auto mode subnet range of `peer_region` when the plan knows `peer_region` and `cluster_id` and the provider has a default CIDR block for that region, and it is required otherwise. Without it, a configuration that fails this check also fails `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. The order of the blocks is not a change. When `allow_cql` is true and the peer side accepted the peering, a change updates the peering in place, and the connection stays up. When `allow_cql` is false, or the peer side did not accept the peering, a change replaces the peering.",
+				Optional:         true,
+				Computed:         true,
+				MinItems:         1,
+				Type:             schema.TypeList,
+				DiffSuppressFunc: suppressCIDROrder,
 				Elem: &schema.Schema{
 					Type:             schema.TypeString,
 					ValidateDiagFunc: validation.ToDiagFunc(validatePeerCIDRBlock),
@@ -318,6 +317,61 @@ func resourceVPCPeeringRead(ctx context.Context, d *schema.ResourceData, meta in
 	return diagerr.Internal(s.Err())
 }
 
+// resourceVPCPeeringUpdate sends the CIDR blocks, the only field that a
+// change does not replace. The plan replaces a peering in a status that the
+// API does not update, except PROVISIONING, which soon becomes ACTIVE. The
+// status can change between plan and apply, so the update checks it again
+// and tells what to do.
+func resourceVPCPeeringUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
+	var (
+		c         = meta.(*scylla.Client)
+		clusterID = int64(d.Get("cluster_id").(int))
+		peerID    = int64(d.Get("vpc_peering_id").(int))
+	)
+
+	const failed = "Cannot update VPC peering %q of cluster %d"
+
+	cidrs, err := schemautils.ConvertListToConcrete[string](d.Get("peer_cidr_blocks"))
+	if err != nil {
+		return diagerr.Internal(err)
+	}
+
+	// The SDK stores the planned values of a failed update. When the API
+	// surely did not change the CIDR blocks, the state keeps the old ones, so
+	// that a plan with -refresh=false still shows the change.
+	keepOld := func(diags diag.Diagnostics) diag.Diagnostics {
+		old, _ := d.GetChange("peer_cidr_blocks")
+		return append(diags, diagerr.Internal(schemautils.Set(d, "peer_cidr_blocks", old))...)
+	}
+
+	vp, err := c.GetClusterVPCPeering(ctx, clusterID, peerID)
+	if err != nil {
+		return keepOld(diagerr.Errorf(err, failed, d.Id(), clusterID))
+	}
+	if !cidrsUpdatable(vp.Status) {
+		action := "Accept the peering in the peer account and apply again, or replace the peering with `terraform apply -replace`."
+		if vp.Status == statusProvisioning {
+			action = "Apply again in a few minutes, when the peering is ACTIVE."
+		}
+		return keepOld(diagerr.WithAction(
+			fmt.Errorf("the peering has status %s, and the API changes the CIDR blocks only of an ACTIVE or INACTIVE peering", vp.Status),
+			action, failed, d.Id(), clusterID))
+	}
+
+	if err := c.UpdateClusterVPCPeeringCIDRs(ctx, clusterID, peerID, cidrs); err != nil {
+		diags := keepOld(diagerr.Errorf(err, failed, d.Id(), clusterID))
+		if !scylla.MayHaveRun(err) {
+			return diags
+		}
+		// The API can refuse the update with HTTP 200, or fail after it
+		// changed a part of the peering. A read that succeeds sets the blocks
+		// of the API. A read that fails keeps the old blocks.
+		return append(diags, resourceVPCPeeringRead(ctx, d, meta)...)
+	}
+
+	return resourceVPCPeeringRead(ctx, d, meta)
+}
+
 // peeringClusters is the cluster list of the account, as a peering lookup
 // sees it.
 type peeringClusters struct {
@@ -500,12 +554,81 @@ func planAllowCQL(_ context.Context, d *schema.ResourceDiff, _ any) error {
 	return d.SetNew("allow_cql", true)
 }
 
+// planCIDRChange replaces the peering when the API cannot change its CIDR
+// blocks in place:
+//   - The peering does not allow CQL. The API update adds a firewall rule for
+//     each CIDR block, which allows CQL traffic. A new peering without
+//     allow_cql gets no firewall rules. An unknown list also replaces such a
+//     peering.
+//   - The API has the peering in a status that it does not update, for
+//     example an AWS peering that the peer account did not accept. Only a
+//     plan that changes the CIDR blocks reads the status. PROVISIONING
+//     plans an update: it is short and comes after the accept, and a replace
+//     of a peering that the user just accepted is the worst result.
+func planCIDRChange(ctx context.Context, d *schema.ResourceDiff, meta any) error {
+	if d.Id() == "" || !d.HasChange("peer_cidr_blocks") {
+		return nil
+	}
+	if o, n := d.GetChange("peer_cidr_blocks"); d.NewValueKnown("peer_cidr_blocks") && sameCIDRs(o, n) {
+		return nil
+	}
+	if !d.Get("allow_cql").(bool) {
+		return d.ForceNew("peer_cidr_blocks")
+	}
+
+	// The peering is in the cluster of the state.
+	clusterID, _ := d.GetChange("cluster_id")
+	peerID, _ := d.GetChange("vpc_peering_id")
+	vp, err := meta.(*scylla.Client).GetClusterVPCPeering(ctx, int64(clusterID.(int)), int64(peerID.(int)))
+	switch {
+	case scylla.IsVPCPeeringNotFoundErr(err):
+		return d.ForceNew("peer_cidr_blocks")
+	case err != nil:
+		return fmt.Errorf("cannot read the status of VPC peering %q: %w", d.Id(), err)
+	case !cidrsUpdatable(vp.Status) && vp.Status != statusProvisioning:
+		return d.ForceNew("peer_cidr_blocks")
+	}
+	return nil
+}
+
+// statusProvisioning is the short AWS status between the accept and ACTIVE.
+const statusProvisioning = "PROVISIONING"
+
+// cidrsUpdatable reports whether the API changes the CIDR blocks of a peering
+// in status.
+func cidrsUpdatable(status string) bool {
+	return status == "ACTIVE" || status == "INACTIVE"
+}
+
+// suppressCIDROrder ignores a change in the order of the CIDR blocks only.
+// The order has no effect on the routes or the firewall rules.
+func suppressCIDROrder(_, _, _ string, d *schema.ResourceData) bool {
+	return sameCIDRs(d.GetChange("peer_cidr_blocks"))
+}
+
+// sameCIDRs reports whether the lists o and n have the same CIDR blocks, in
+// any order.
+func sameCIDRs(o, n any) bool {
+	return slices.Equal(sortedStrings(o), sortedStrings(n))
+}
+
+func sortedStrings(v any) []string {
+	l, _ := v.([]any)
+	out := make([]string, 0, len(l))
+	for _, e := range l {
+		s, _ := e.(string)
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // resourceVPCPeeringCustomizeDiff plans the default CIDR block of peer_region
 // when the configuration does not set peer_cidr_blocks. The plan then shows
-// the CIDR blocks of a replacement, and removing custom ones replaces the
-// peering. A region without a default, as any AWS region, a region known only
-// at apply time, a cluster that is not on GCP, or a datacenter that the
-// cluster does not have fails the plan before anything is deleted.
+// the CIDR blocks of the update or of a replacement. A region without a
+// default, as any AWS region, a region known only at apply time, a cluster
+// that is not on GCP, or a datacenter that the cluster does not have fails
+// the plan before anything is deleted.
 func resourceVPCPeeringCustomizeDiff(ctx context.Context, d *schema.ResourceDiff, meta any) error {
 	// The state keeps the CIDR blocks of a removed list, so only the raw
 	// configuration tells whether it sets them. An unknown list is set.
@@ -531,10 +654,11 @@ func resourceVPCPeeringCustomizeDiff(ctx context.Context, d *schema.ResourceDiff
 		return noDefaultCIDRError(region)
 	}
 
+	// The plan checks a new peering against the API, and also an update to
+	// the default, which must not put a GCP range on an AWS peering.
 	// Terraform plans the new peering of a replacement again, without the
-	// prior state, so only a new peering is checked against the API. A plan
-	// without changes then does not depend on the API.
-	if d.Id() == "" {
+	// prior state. A plan without changes does not depend on the API.
+	if old, _ := d.GetChange("peer_cidr_blocks"); d.Id() == "" || !sameCIDRs(old, []any{cidr}) {
 		if err := requireGCPDatacenter(ctx, d, c); err != nil {
 			return err
 		}
@@ -543,9 +667,9 @@ func resourceVPCPeeringCustomizeDiff(ctx context.Context, d *schema.ResourceDiff
 	return d.SetNew("peer_cidr_blocks", []string{cidr})
 }
 
-// requireGCPDatacenter fails unless the cluster of a new peering is on GCP,
-// as a peer_region is any string for AWS, and has the datacenter of the
-// peering. A datacenter known only at apply time is left to the create. An
+// requireGCPDatacenter fails unless the cluster of the peering is on GCP, as
+// a peer_region is any string for AWS, and has the datacenter of the peering.
+// A datacenter known only at apply time is left to the create. An
 // unknown cluster_id fails: it can still be the cluster of the existing
 // peering, as when a data source reads it only at apply time, and the plan
 // then replaces that peering.

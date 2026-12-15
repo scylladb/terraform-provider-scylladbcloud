@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"maps"
+	"net/netip"
 	"reflect"
 	"regexp"
 	"slices"
@@ -52,6 +54,7 @@ var (
 	testAccClusterProvider112Dir = config.StaticDirectory("testdata/cluster_provider_1_12")
 	testAccClusterProvider113Dir = config.StaticDirectory("testdata/cluster_provider_1_13")
 	testAccClusterProvider19Dir  = config.StaticDirectory("testdata/cluster_provider_1_9")
+	testAccVPCPeeringAcceptedDir = config.StaticDirectory("testdata/vpc_peering_accepted")
 )
 
 // testAccScyllaVersion is the Scylla version of the test clusters that set
@@ -514,6 +517,109 @@ func TestAccScyllaDBCloudVPCPeering_awsPeerRegion(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccScyllaDBCloudVPCPeering_cidrInPlaceAWS peers a cluster with the VPC of
+// acctest.AWSPeerVPC and accepts the peering with the AWS provider, which
+// needs the credentials of the peer account. It splits the peer CIDR in two
+// halves. It adds the second half and then removes the first one in place:
+// the peering keeps its ID. The same halves in another order plan no change.
+func TestAccScyllaDBCloudVPCPeering_cidrInPlaceAWS(t *testing.T) {
+	acctest.SkipIfShort(t)
+	vpcID, accountID, cidr, ok := acctest.AWSPeerVPC()
+	if !ok {
+		t.Skip("the TEST_SCYLLADB_CLOUD_PEER_* variables are not set")
+	}
+	acctest.RequireOutsideClusterCIDRs(t, "TEST_SCYLLADB_CLOUD_PEER_CIDR", cidr)
+	first, second := testAccHalves(t, cidr)
+
+	const addr = "scylladbcloud_vpc_peering.test"
+	name := acctest.RandomName("peer-cidr")
+	vars := func(blocks ...string) config.Variables {
+		v := testAccClusterNameVars(name)
+		v["region"] = config.StringVariable("us-east-1")
+		v["peer"] = config.ObjectVariable(map[string]config.Variable{
+			"vpc_id":     config.StringVariable(vpcID),
+			"account_id": config.StringVariable(accountID),
+		})
+		list := make([]config.Variable, len(blocks))
+		for i, b := range blocks {
+			list[i] = config.StringVariable(b)
+		}
+		v["peer_cidr_blocks"] = config.ListVariable(list...)
+		return v
+	}
+	cidrs := func(blocks ...string) statecheck.StateCheck {
+		checks := make([]knownvalue.Check, len(blocks))
+		for i, b := range blocks {
+			checks[i] = knownvalue.StringExact(b)
+		}
+		return statecheck.ExpectKnownValue(addr, tfjsonpath.New("peer_cidr_blocks"), knownvalue.ListExact(checks))
+	}
+	inPlace := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction(addr, plancheck.ResourceActionUpdate),
+		testAccExpectOnlyChanged(addr, "peer_cidr_blocks"),
+	}}
+
+	var clusterID, peeringID int64
+	sameID := statecheck.CompareValue(compare.ValuesSame())
+
+	// The configuration has a provider block for AWS, so each step, not the
+	// test case, gives the providers.
+	steps := []resource.TestStep{
+		{
+			ConfigVariables:   vars(first),
+			ConfigStateChecks: []statecheck.StateCheck{sameID.AddStateValue(addr, tfjsonpath.New("vpc_peering_id"))},
+			Check: resource.ComposeTestCheckFunc(
+				testAccStoreID("scylladbcloud_cluster.test", "cluster_id", &clusterID),
+				testAccStoreID(addr, "vpc_peering_id", &peeringID),
+				acctest.AwaitVPCPeeringActive(t, &clusterID, &peeringID),
+			),
+		},
+		{
+			ConfigVariables:  vars(first, second),
+			ConfigPlanChecks: inPlace,
+			ConfigStateChecks: []statecheck.StateCheck{
+				sameID.AddStateValue(addr, tfjsonpath.New("vpc_peering_id")),
+				cidrs(first, second),
+			},
+		},
+		{
+			ConfigVariables: vars(second, first),
+			PlanOnly:        true,
+		},
+		{
+			ConfigVariables:  vars(second),
+			ConfigPlanChecks: inPlace,
+			ConfigStateChecks: []statecheck.StateCheck{
+				sameID.AddStateValue(addr, tfjsonpath.New("vpc_peering_id")),
+				cidrs(second),
+			},
+		},
+	}
+	for i := range steps {
+		steps[i].ConfigDirectory = testAccVPCPeeringAcceptedDir
+		steps[i].ProtoV5ProviderFactories = protoV5ProviderFactories
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:     func() { acctest.PreCheck(t) },
+		CheckDestroy: acctest.CheckClusterDestroyed(t),
+		Steps:        steps,
+	})
+}
+
+// testAccHalves returns the two halves of the CIDR block cidr.
+func testAccHalves(t *testing.T, cidr string) (first, second string) {
+	t.Helper()
+	p := netip.MustParsePrefix(cidr).Masked()
+	if p.Bits() >= 32 {
+		t.Fatalf("cannot split %s in two halves", cidr)
+	}
+	a := p.Addr().As4()
+	// The second half sets the first bit after the prefix.
+	binary.BigEndian.PutUint32(a[:], binary.BigEndian.Uint32(a[:])|1<<(31-p.Bits()))
+	return netip.PrefixFrom(p.Addr(), p.Bits()+1).String(), netip.PrefixFrom(netip.AddrFrom4(a), p.Bits()+1).String()
 }
 
 // TestAccScyllaDBCloudCluster_xcloudAWS also updates the scaling policies in

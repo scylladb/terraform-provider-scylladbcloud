@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -75,6 +76,41 @@ func CheckVPCPeeringDeleted(t testing.TB, clusterID, peeringID *int64) resource.
 			return fmt.Errorf("cannot confirm that VPC peering %d of cluster %d is deleted: %w", *peeringID, *clusterID, err)
 		}
 		return nil
+	}
+}
+
+// AwaitVPCPeeringActive returns a check that waits until the API shows the
+// VPC peering *peeringID of the cluster *clusterID as ACTIVE. An earlier
+// check sets the IDs. The API sees an acceptance of the peer account only
+// some time after it.
+func AwaitVPCPeeringActive(t testing.TB, clusterID, peeringID *int64) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		c, err := sharedClient()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), activeWaitTimeout)
+		defer cancel()
+		tick := time.NewTicker(c.PollInterval)
+		defer tick.Stop()
+		for {
+			p, err := c.GetClusterVPCPeering(ctx, *clusterID, *peeringID)
+			if err != nil {
+				return fmt.Errorf("cannot read VPC peering %d of cluster %d: %w", *peeringID, *clusterID, err)
+			}
+			switch p.Status {
+			case "ACTIVE":
+				return nil
+			case "INITIATING_REQUEST", "PENDING_ACCEPTANCE", "PROVISIONING":
+			default:
+				return fmt.Errorf("VPC peering %d of cluster %d is %s, so it cannot become ACTIVE", *peeringID, *clusterID, p.Status)
+			}
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				return fmt.Errorf("VPC peering %d of cluster %d is still %s: %w", *peeringID, *clusterID, p.Status, ctx.Err())
+			}
+		}
 	}
 }
 
