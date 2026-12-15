@@ -86,7 +86,7 @@ func ResourceVPCPeering() *schema.Resource {
 				Required:              true,
 				ForceNew:              true,
 				Type:                  schema.TypeString,
-				DiffSuppressFunc:      suppressCaseDiff,
+				DiffSuppressFunc:      schemautils.SuppressCaseDiff,
 				DiffSuppressOnRefresh: true,
 			},
 			"peer_vpc_id": {
@@ -112,7 +112,7 @@ func ResourceVPCPeering() *schema.Resource {
 				Required:              true,
 				ForceNew:              true,
 				Type:                  schema.TypeString,
-				DiffSuppressFunc:      suppressCaseDiff,
+				DiffSuppressFunc:      schemautils.SuppressCaseDiff,
 				DiffSuppressOnRefresh: true,
 			},
 			"peer_account_id": {
@@ -787,13 +787,6 @@ func peerRegionName(p *scylla.CloudProvider, vp *model.VPCPeering) string {
 		return r.ExternalID
 	}
 	return ""
-}
-
-// suppressCaseDiff ignores a change in letter case only, for names that the
-// API matches in any letter case but returns in its own: peer_region and
-// datacenter.
-func suppressCaseDiff(_, oldValue, newValue string, _ *schema.ResourceData) bool {
-	return strings.EqualFold(oldValue, newValue)
 }
 
 func split(s, sep string) (x []any) {

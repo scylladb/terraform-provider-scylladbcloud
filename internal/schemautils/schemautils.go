@@ -3,7 +3,15 @@ package schemautils
 import (
 	"fmt"
 	"strings"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
+
+// SuppressCaseDiff ignores a change in letter case only, for names that the
+// API finds in any letter case but returns in its own.
+func SuppressCaseDiff(_, oldValue, newValue string, _ *schema.ResourceData) bool {
+	return strings.EqualFold(oldValue, newValue)
+}
 
 // ConvertListToConcrete converts schema list, which is provided as []any to a slice of concrete type.
 func ConvertListToConcrete[T any](list any) ([]T, error) {
