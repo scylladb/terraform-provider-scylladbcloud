@@ -43,7 +43,7 @@ Each change waits until ScyllaDB Cloud completes it. More nodes take more time. 
 - `cluster_id` (Number) Cluster ID. Changing it replaces the vector search nodes.
 - `datacenter` (String) Name of the cluster datacenter, for example `AWS_US_EAST_1`. Changing it replaces the vector search nodes.
 - `node_count` (Number) Number of vector search nodes in the datacenter, at least 1. ScyllaDB Cloud spreads them evenly across the availability zones of the datacenter, and refuses a number above its limit.
-- `node_type` (String) Instance type of the vector search nodes, for example `r7g.large`. Vector search nodes have their own instance types, which are different from the instance types of the cluster nodes. A change replaces the nodes one at a time. If ScyllaDB Cloud no longer offers the type of the nodes, the plan shows a change to the configured type. When the nodes have more than one type, for example after a failed change, it shows all the types, separated by commas, and the plan changes all nodes to the configured type.
+- `node_type` (String) Instance type of the vector search nodes, for example `r7g.large`. Vector search nodes have their own instance types, which are different from the instance types of the cluster nodes. The `scylladbcloud_vector_search_node_types` data source lists them. A change replaces the nodes one at a time. If ScyllaDB Cloud no longer offers the type of the nodes, the plan shows a change to the configured type. When the nodes have more than one type, for example after a failed change, it shows all the types, separated by commas, and the plan changes all nodes to the configured type.
 
 ### Optional
 
