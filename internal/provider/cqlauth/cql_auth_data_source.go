@@ -19,7 +19,7 @@ import (
 
 func DataSourceCQLAuth() *schema.Resource {
 	return &schema.Resource{
-		ReadWithoutTimeout: dataSourceCQLAuthRead,
+		ReadContext: dataSourceCQLAuthRead,
 
 		Timeouts: &schema.ResourceTimeout{
 			Read: schema.DefaultTimeout(20 * time.Minute),
