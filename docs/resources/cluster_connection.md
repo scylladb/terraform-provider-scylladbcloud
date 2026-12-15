@@ -39,7 +39,7 @@ output "scylladbcloud_cluster_connection_id" {
 - `cidrlist` (List of String) List of CIDRs to route to the cluster connection
 - `cluster_id` (Number) Cluster ID. Changing it replaces the connection.
 - `data` (Map of String) Connection Data. A change updates the connection in place. The connection gets new cloud resources and a new `external_id`, as a new connection does. When an `AWS_VPC_PEERING` connection does not set `customervpcregion`, a new connection uses the region of the cluster, and an existing connection keeps its region. To move a peering to another region, set `customervpcregion` to that region.
-- `datacenter` (String) Cluster datacenter name
+- `datacenter` (String) Cluster datacenter name, in any letter case. Changing it to another datacenter replaces the connection.
 - `type` (String) Connection Type: `AWS_TGW_ATTACHMENT`, `AWS_VPC_PEERING` or `GCP_VPC_PEERING`. Changing it replaces the connection. `AWS_PRIVATE_LINK` and `GCP_PRIVATE_SERVICE_CONNECT` are not supported by this resource.
 
 ### Optional
