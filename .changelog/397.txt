@@ -1,0 +1,23 @@
+```release-note:new-data-source
+scylladbcloud_regions
+```
+
+```release-note:new-data-source
+scylladbcloud_node_types
+```
+
+```release-note:new-data-source
+scylladbcloud_vector_search_node_types
+```
+
+```release-note:new-data-source
+scylladbcloud_scylla_versions
+```
+
+```release-note:new-data-source
+scylladbcloud_availability_zones
+```
+
+```release-note:enhancement
+resource/scylladbcloud_cluster: Name the `scylladbcloud_regions` data source in the error for an unknown `region`
+```
