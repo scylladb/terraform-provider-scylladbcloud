@@ -121,20 +121,23 @@ func resourceClusterCreate(ctx context.Context, d *schema.ResourceData, meta int
 		return diagerr.Errorf(err, "Cannot complete the create of cluster %d", cr.ClusterID)
 	}
 
+	warns := createEncryptionMode(ctx, d, scyllaClient, cr.ClusterID)
+
 	cluster, err := scyllaClient.GetCluster(ctx, cr.ClusterID)
 	if err != nil {
-		return diagerr.Errorf(err, "Cannot read cluster %d", cr.ClusterID)
+		return append(warns, diagerr.Errorf(err, "Cannot read cluster %d", cr.ClusterID)...)
 	}
 
 	if n := len(cluster.Datacenters); n != 1 {
-		return datacenterCountDiag(cluster.ID, n)
+		return append(warns, datacenterCountDiag(cluster.ID, n)...)
 	}
 
 	instance, err := standardInstance(cluster, instances, cloudProvider)
 	if err != nil {
-		return diagerr.WithAction(err, diagerr.Support, "Cannot read cluster %d", cluster.ID)
+		return append(warns, diagerr.WithAction(err, diagerr.Support, "Cannot read cluster %d", cluster.ID)...)
 	}
-	caCert, warns := fetchCACertificate(ctx, scyllaClient, cluster.ID, "")
+	caCert, certWarns := fetchCACertificate(ctx, scyllaClient, cluster.ID, "")
+	warns = append(warns, certWarns...)
 
 	err = setClusterKVs(d, cluster, cloudProvider.CloudProvider.Name, instance, caCert, instances, cloudProvider)
 	if err != nil {

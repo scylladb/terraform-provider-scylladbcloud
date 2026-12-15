@@ -264,6 +264,10 @@ type Cluster struct {
 	VPCPeeringList           []VPCPeering `json:"vpcPeeringList,omitempty"`
 	AlternatorWriteIsolation string       `json:"alternatorWriteIsolation,omitempty"`
 
+	// EncryptionMode is the client-to-node encryption mode: "encrypted" (TLS
+	// only), "both" (TLS and plaintext) or "unencrypted" (plaintext only).
+	EncryptionMode string `json:"encryptionMode,omitempty"`
+
 	// EncryptionAtRest is absent when the cluster does not use encryption at
 	// rest; its presence is the status signal.
 	EncryptionAtRest *EncryptionAtRest `json:"encryptionAtRest,omitempty"`

@@ -304,6 +304,21 @@ func ResourceCluster() *schema.Resource {
 				Computed: true,
 				Type:     schema.TypeString,
 			},
+			"client_encryption_mode": {
+				Description: "Whether clients must use encrypted (TLS) connections to the cluster. " +
+					"`required`: the cluster accepts only TLS connections. " +
+					"`optional`: the cluster accepts TLS and plaintext connections. " +
+					"A change applies in place, with a rolling restart of the nodes. " +
+					"On a new cluster, `required` adds a rolling restart of all nodes after the create. " +
+					"The create then takes much longer, and the time grows with the number of nodes. " +
+					"For a large cluster, set a larger `timeouts.create`. " +
+					"If you do not set it, the cluster keeps its current value, and the attribute shows it. " +
+					"The attribute can also show `disabled` (plaintext connections only), which you cannot set.",
+				Optional:         true,
+				Computed:         true,
+				Type:             schema.TypeString,
+				ValidateDiagFunc: validation.ToDiagFunc(validation.StringInSlice([]string{encryptionModeRequired, encryptionModeOptional}, false)),
+			},
 			"node_disk_size": {
 				Description: "The disk size in gigabytes of the node. " +
 					"Must not be set when the scaling block is present, in which case it reads back as `0`: " +

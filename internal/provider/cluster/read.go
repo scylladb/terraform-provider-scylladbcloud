@@ -267,6 +267,7 @@ func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName 
 	s.Set("datacenter", cluster.Datacenter.Name)
 	s.Set("status", cluster.Status)
 	s.Set("ca_certificate", caCert)
+	s.Set("client_encryption_mode", encryptionModeFromAPI(cluster.EncryptionMode))
 	s.Set("encryption_at_rest", flattenEncryptionAtRest(cluster.EncryptionAtRest))
 
 	if cluster.UserAPIInterface == "ALTERNATOR" {

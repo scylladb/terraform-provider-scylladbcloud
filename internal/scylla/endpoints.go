@@ -207,6 +207,19 @@ func (c *Client) RenameCluster(ctx context.Context, clusterID int64, name string
 	return &result, nil
 }
 
+// SetClientEncryptionMode sends a request to set the client-to-node
+// encryption mode of the cluster to "encrypted" or "both". The API refuses
+// the current mode.
+func (c *Client) SetClientEncryptionMode(ctx context.Context, clusterID int64, mode string) (*model.ClusterRequest, error) {
+	var result model.ClusterRequest
+
+	path := fmt.Sprintf("/account/%d/cluster/%d/encryption/mode", c.AccountID, clusterID)
+	if err := c.retryCall(ctx, c.RetryOnce, http.MethodPut, path, map[string]string{"mode": mode}, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (c *Client) UpdateDcScalingPolicy(ctx context.Context, clusterID, dcID int64, scaling *model.Scaling) (*model.ClusterRequest, error) {
 	var result model.ClusterRequest
 

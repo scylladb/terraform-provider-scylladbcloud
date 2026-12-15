@@ -88,6 +88,7 @@
 041190	General error getting cluster requests
 041200	General error with retrieving cluster public certificate
 041201	Encryption must be enabled to retrieve cluster public certificate
+041500	Unable to change encryption mode
 044001	Invalid request format
 044002	General error renaming the cluster
 044003	Cluster must be active to rename the cluster

@@ -63,19 +63,25 @@ variable "encryption_at_rest" {
   default = null
 }
 
+variable "client_encryption_mode" {
+  type    = string
+  default = null
+}
+
 resource "scylladbcloud_cluster" "test" {
-  name                  = var.name
-  cloud                 = var.cloud
-  region                = var.region
-  node_type             = var.node_type
-  min_nodes             = var.min_nodes
-  replication_factor    = var.replication_factor
-  scylla_version        = var.scylla_version
-  cidr_block            = var.cidr_block
-  enable_dns            = true
-  backup_retention_days = var.backup_retention_days
-  availability_zone_ids = var.availability_zone_ids
-  byoa_id               = var.byoa_id
+  name                   = var.name
+  cloud                  = var.cloud
+  region                 = var.region
+  node_type              = var.node_type
+  min_nodes              = var.min_nodes
+  replication_factor     = var.replication_factor
+  scylla_version         = var.scylla_version
+  cidr_block             = var.cidr_block
+  enable_dns             = true
+  backup_retention_days  = var.backup_retention_days
+  availability_zone_ids  = var.availability_zone_ids
+  byoa_id                = var.byoa_id
+  client_encryption_mode = var.client_encryption_mode
 
   dynamic "encryption_at_rest" {
     for_each = var.encryption_at_rest == null ? [] : [var.encryption_at_rest]
