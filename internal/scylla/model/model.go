@@ -522,10 +522,12 @@ func NodesPrivateIPs(n []Node) []string {
 	return ips
 }
 
+// NodesDNSNames skips the nodes without a DNS name. The API gives a DNS name
+// only to some nodes of a datacenter.
 func NodesDNSNames(n []Node) []string {
 	dns := make([]string, 0, len(n))
 	for i := range n {
-		if n[i].NodeType != NodeTypeVectorSearch {
+		if n[i].NodeType != NodeTypeVectorSearch && n[i].DNS != "" {
 			dns = append(dns, n[i].DNS)
 		}
 	}

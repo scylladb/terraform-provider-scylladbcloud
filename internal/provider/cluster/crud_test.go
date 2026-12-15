@@ -17,7 +17,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 const (
@@ -306,14 +305,12 @@ func TestReadClusterSkipsEmptyNodeDNSNames(t *testing.T) {
 	cl.Nodes[3].DNS = ""
 	serveCluster(srv, cl)
 
-	xfail.Run(t, "empty DNS names are skipped", func(t *xfail.T) {
-		state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
-		require.False(t, diags.HasError(), "%v", diags)
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
+	require.False(t, diags.HasError(), "%v", diags)
 
-		require.Equal(t, "3", state.Attributes["node_dns_names.#"])
-		require.NotContains(t, state.Attributes, fmt.Sprintf("node_dns_names.%d", schema.HashString("")))
-		require.Equal(t, "4", state.Attributes["node_private_ips.#"])
-	})
+	require.Equal(t, "3", state.Attributes["node_dns_names.#"])
+	require.NotContains(t, state.Attributes, fmt.Sprintf("node_dns_names.%d", schema.HashString("")))
+	require.Equal(t, "4", state.Attributes["node_private_ips.#"])
 }
 
 // Read waits for a create that is still running, for example after an

@@ -87,7 +87,7 @@ output "scylladbcloud_cluster_encryption_key_provider" {
 - `datacenter` (String) The computed cluster datacenter name.
 - `id` (String) The ID of this resource.
 - `node_count` (Number) The last retrieved number of nodes.
-- `node_dns_names` (Set of String) The cluster nodes DNS names.
+- `node_dns_names` (Set of String) The DNS names of the cluster nodes. ScyllaDB Cloud gives a DNS name only to some nodes, so the set can have fewer items than `node_count`.
 - `node_private_ips` (Set of String) The cluster nodes private IP addresses.
 - `request_id` (Number) The cluster creation request ID.
 - `status` (String) The cluster status from the API, for example `ACTIVE`. The provider sets `CREATE_FAILED` itself when the create request of the cluster failed. Destroy or replace a cluster with this status. A cluster deleted outside Terraform leaves the state when its delete is complete, and the next plan creates it again.
