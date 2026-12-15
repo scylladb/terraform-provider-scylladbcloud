@@ -126,13 +126,14 @@ func testAccTGWVar(tgwID, ramARN, cidr string) config.Variable {
 }
 
 // TestAccScyllaDBCloudCluster_basicAWS is in the smoke set, so it checks as
-// much as it can on its one cluster: an allowlist rule, the cql_auth data
-// source, and the import of the cluster and the rule. The framework checks
-// that the plan after the apply is empty. With the variables of
-// acctest.AWSPeerVPC set, it also creates and imports a VPC peering. With
-// the variables of acctest.AWSTransitGateway set, it also creates and
-// imports a cluster connection. The last step removes these resources and
-// checks in the API that they are gone, while the cluster stays.
+// much as it can on its one cluster: an allowlist rule, the cql_auth,
+// cluster and clusters data sources, and the import of the cluster and the
+// rule. The framework checks that the plan after the apply is empty. With
+// the variables of acctest.AWSPeerVPC set, it also creates and imports a VPC
+// peering. With the variables of acctest.AWSTransitGateway set, it also
+// creates and imports a cluster connection. The last step removes these
+// resources and checks in the API that they are gone, while the cluster
+// stays.
 func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	resourceName := acctest.RandomName("basic-aws")
 	vars := testAccAWSClusterVars(resourceName)
@@ -144,11 +145,14 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	)
 	vars["allowlist_cidr"] = config.StringVariable("192.0.2.0/24")
 	vars["read_cql_auth"] = config.BoolVariable(true)
+	vars["read_cluster_data"] = config.BoolVariable(true)
 
 	const (
-		ruleAddr = "scylladbcloud_allowlist_rule.test[0]"
-		peerAddr = "scylladbcloud_vpc_peering.test[0]"
-		connAddr = "scylladbcloud_cluster_connection.test[0]"
+		ruleAddr     = "scylladbcloud_allowlist_rule.test[0]"
+		peerAddr     = "scylladbcloud_vpc_peering.test[0]"
+		connAddr     = "scylladbcloud_cluster_connection.test[0]"
+		clusterData  = "data.scylladbcloud_cluster.by_name[0]"
+		clustersData = "data.scylladbcloud_clusters.test[0]"
 	)
 	var (
 		cluster                              model.Cluster
@@ -216,7 +220,7 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	// Without the variables of the optional resources, the configuration
 	// has only the cluster.
 	clusterOnly := maps.Clone(vars)
-	for _, k := range []string{"allowlist_cidr", "read_cql_auth", "peer", "tgw"} {
+	for _, k := range []string{"allowlist_cidr", "read_cql_auth", "read_cluster_data", "peer", "tgw"} {
 		delete(clusterOnly, k)
 	}
 	badTGW := maps.Clone(clusterOnly)
@@ -306,6 +310,66 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 						"data.scylladbcloud_cql_auth.test[0]",
 						tfjsonpath.New("seeds"),
 						knownvalue.StringRegexp(regexp.MustCompile(`.`)),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("cluster_id"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
+						compare.ValuesSame(),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("datacenters").AtSliceIndex(0).AtMapKey("name"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("datacenter"),
+						compare.ValuesSame(),
+					),
+					statecheck.ExpectKnownValue(
+						clusterData,
+						tfjsonpath.New("datacenters").AtSliceIndex(0).AtMapKey("region"),
+						knownvalue.StringExact("us-east-1"),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("datacenters").AtSliceIndex(0).AtMapKey("replication_factor"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("replication_factor"),
+						compare.ValuesSame(),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("client_encryption_mode"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("client_encryption_mode"),
+						compare.ValuesSame(),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("ca_certificate"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("ca_certificate"),
+						compare.ValuesSame(),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("encryption_at_rest"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("encryption_at_rest"),
+						compare.ValuesSame(),
+					),
+					statecheck.CompareValuePairs(
+						clusterData, tfjsonpath.New("nodes").AtSliceIndex(0).AtMapKey("node_disk_size"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("node_disk_size"),
+						compare.ValuesSame(),
+					),
+					statecheck.ExpectKnownValue(
+						clusterData,
+						tfjsonpath.New("nodes"),
+						knownvalue.ListSizeExact(3),
+					),
+					statecheck.ExpectKnownValue(
+						clusterData,
+						tfjsonpath.New("nodes").AtSliceIndex(0).AtMapKey("node_type"),
+						knownvalue.StringExact("i4i.large"),
+					),
+					statecheck.ExpectKnownValue(
+						clustersData,
+						tfjsonpath.New("clusters"),
+						knownvalue.ListSizeExact(1),
+					),
+					statecheck.CompareValuePairs(
+						clustersData, tfjsonpath.New("clusters").AtSliceIndex(0).AtMapKey("cluster_id"),
+						"scylladbcloud_cluster.test", tfjsonpath.New("cluster_id"),
+						compare.ValuesSame(),
 					),
 				}, networkChecks...),
 				Check: resource.ComposeTestCheckFunc(append([]resource.TestCheckFunc{
