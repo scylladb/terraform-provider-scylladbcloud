@@ -1,0 +1,7 @@
+```release-note:new-data-source
+scylladbcloud_cluster
+```
+
+```release-note:new-data-source
+scylladbcloud_clusters
+```
