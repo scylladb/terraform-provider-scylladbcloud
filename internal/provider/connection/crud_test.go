@@ -771,32 +771,30 @@ func TestDeleteConnection(t *testing.T) {
 // ends at the delete timeout.
 func TestDeleteConnectionWaitDeadline(t *testing.T) {
 	t.Parallel()
-	xfail.Run(t, "CLOUD-5815", func(x *xfail.T) {
-		srv := scyllatest.New(t)
-		srv.Reply(http.MethodDelete, connectionPath, nil)
-		srv.Sequence(http.MethodGet, connectionPath,
-			scyllatest.Response{Data: testConnection("DELETING")}, scyllatest.Response{Error: "083002"})
-		c := srv.Client(t)
-		// The client timeout of each request would hide the deadline of the wait.
-		c.HTTPClient.Timeout = 0
-		var deadlines []time.Time
-		scyllatest.OnRequest(c, func(r *http.Request) {
-			if r.Method == http.MethodGet {
-				deadline, _ := r.Context().Deadline()
-				deadlines = append(deadlines, deadline)
-			}
-		})
-		state := providertest.State("9", map[string]string{"cluster_id": "3"})
-		timeout := 2 * time.Hour
-		require.NoError(t, (&schema.ResourceTimeout{Delete: &timeout}).StateEncode(state))
-
-		diags := providertest.Destroy(t, ResourceClusterConnection(), c, state)
-
-		require.False(t, diags.HasError(), "%v", diags)
-		require.Len(t, deadlines, 2)
-		for _, d := range deadlines {
-			require.False(x, d.IsZero(), "the status read has no deadline")
-			require.Greater(x, time.Until(d), 90*time.Minute, "the status read must end at the delete timeout")
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodDelete, connectionPath, nil)
+	srv.Sequence(http.MethodGet, connectionPath,
+		scyllatest.Response{Data: testConnection("DELETING")}, scyllatest.Response{Error: "083002"})
+	c := srv.Client(t)
+	// The client timeout of each request would hide the deadline of the wait.
+	c.HTTPClient.Timeout = 0
+	var deadlines []time.Time
+	scyllatest.OnRequest(c, func(r *http.Request) {
+		if r.Method == http.MethodGet {
+			deadline, _ := r.Context().Deadline()
+			deadlines = append(deadlines, deadline)
 		}
 	})
+	state := providertest.State("9", map[string]string{"cluster_id": "3"})
+	timeout := 2 * time.Hour
+	require.NoError(t, (&schema.ResourceTimeout{Delete: &timeout}).StateEncode(state))
+
+	diags := providertest.Destroy(t, ResourceClusterConnection(), c, state)
+
+	require.False(t, diags.HasError(), "%v", diags)
+	require.Len(t, deadlines, 2)
+	for _, d := range deadlines {
+		require.False(t, d.IsZero(), "the status read has no deadline")
+		require.Greater(t, time.Until(d), 90*time.Minute, "the status read must end at the delete timeout")
+	}
 }
