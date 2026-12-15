@@ -103,7 +103,7 @@ func TestCreateStandardCluster(t *testing.T) {
 	srv.Reply(http.MethodPost, createPath, map[string]any{"requestId": createRequestID})
 	srv.ServeRequest(createRequestID, 3, "COMPLETED")
 	srv.ServeCluster(scyllatest.Cluster(3))
-	srv.Reply(http.MethodGet, certificatePath, model.ClusterCertificate{Format: "PEM", Content: "cert"})
+	srv.Reply(http.MethodGet, certificatePath, model.CACertificate{Format: "PEM", Content: "cert"})
 
 	config := standardConfig()
 	config["scylla_version"] = scyllatest.OtherVersion

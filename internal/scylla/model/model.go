@@ -283,9 +283,9 @@ type Cluster struct {
 	EncryptionAtRest *EncryptionAtRest `json:"encryptionAtRest,omitempty"`
 }
 
-// ClusterCertificate is the cluster's TLS CA certificate used for
-// client-to-node (in-transit) encryption.
-type ClusterCertificate struct {
+// CACertificate is a CA certificate that the API sends for a cluster or for
+// the account. Clients use it to verify TLS (client-to-node) connections.
+type CACertificate struct {
 	Format  string `json:"format"`
 	Content string `json:"content"`
 }

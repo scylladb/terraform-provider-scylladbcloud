@@ -125,8 +125,8 @@ func (c *Client) GetCluster(ctx context.Context, clusterID int64) (*model.Cluste
 	return cluster, nil
 }
 
-func (c *Client) GetClusterCertificate(ctx context.Context, clusterID int64) (*model.ClusterCertificate, error) {
-	var result model.ClusterCertificate
+func (c *Client) GetClusterCertificate(ctx context.Context, clusterID int64) (*model.CACertificate, error) {
+	var result model.CACertificate
 
 	path := fmt.Sprintf("/account/%d/cluster/%d/certificate", c.AccountID, clusterID)
 	if err := c.get(ctx, path, &result); err != nil {
