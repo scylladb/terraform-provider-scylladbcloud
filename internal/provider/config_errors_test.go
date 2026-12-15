@@ -227,7 +227,7 @@ func TestClusterConfigErrors(t *testing.T) {
       target_utilization = 0
     }
   }
-`), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0`},
+`), err: `target_utilization must be between 0.7 and 0.9, got 0`},
 		{name: "target_utilization below 0.7", config: clusterConfig(scalingBody + `
   scaling {
     instance_families = ["i8g"]
@@ -236,7 +236,7 @@ func TestClusterConfigErrors(t *testing.T) {
       target_utilization = 0.5
     }
   }
-`), err: `target_utilization must be between 0.7 and 0.9, got 0.5`, xfail: "plan refuses target_utilization below 0.7"},
+`), err: `target_utilization must be between 0.7 and 0.9, got 0.5`},
 		{name: "target_utilization above 0.9", config: clusterConfig(scalingBody + `
   scaling {
     instance_families = ["i8g"]
@@ -245,7 +245,7 @@ func TestClusterConfigErrors(t *testing.T) {
       target_utilization = 0.95
     }
   }
-`), err: `target_utilization must be greater than 0.0 and less than or equal to 0.9, got 0.95`},
+`), err: `target_utilization must be between 0.7 and 0.9, got 0.95`},
 
 		{name: "valid alternator cluster", config: clusterConfig(clusterBody + `
   user_api_interface         = "ALTERNATOR"
