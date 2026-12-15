@@ -1,6 +1,6 @@
 // Package deployment finds the values that a cluster can be deployed with:
-// cloud providers, regions, node types, ScyllaDB versions and availability
-// zones.
+// cloud providers, regions, node types, vector search node types, ScyllaDB
+// versions and availability zones.
 package deployment
 
 import (
