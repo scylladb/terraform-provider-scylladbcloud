@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/deployment"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
@@ -73,11 +74,11 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 	if !known("cloud") || !known("region") {
 		return cd, nil
 	}
-	if cd.provider, err = lookupCloud(c.Meta, d.Get("cloud").(string)); err != nil {
+	if cd.provider, err = deployment.LookupCloud(c.Meta, d.Get("cloud").(string)); err != nil {
 		return nil, err
 	}
 	region := d.Get("region").(string)
-	if cd.region, err = lookupRegion(cd.provider, region); err != nil {
+	if cd.region, err = deployment.LookupRegion(cd.provider, region); err != nil {
 		return nil, err
 	}
 	cd.instances, err = c.ListCloudProviderInstancesPerRegion(ctx, cd.provider.CloudProvider.ID, cd.region.ID)
@@ -106,7 +107,7 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 
 	if zones, ok := d.GetOk("availability_zone_ids"); ok && known("availability_zone_ids") && known("byoa_id") {
 		byoaID, _ := d.GetOk("byoa_id")
-		accountID, err := cloudAccountID(ctx, c, cd.provider, int64(byoaID.(int)))
+		accountID, err := deployment.CloudAccountID(ctx, c, cd.provider, int64(byoaID.(int)))
 		if err != nil {
 			return nil, err
 		}
@@ -117,20 +118,6 @@ func resolveCloudData(ctx context.Context, c *scylla.Client, d clusterConfig) (*
 	}
 
 	return cd, nil
-}
-
-func lookupCloud(meta *scylla.Cloudmeta, cloud string) (*scylla.CloudProvider, error) {
-	if p := meta.ProviderByName(cloud); p != nil {
-		return p, nil
-	}
-	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "cloud" attribute`, cloud))
-}
-
-func lookupRegion(p *scylla.CloudProvider, region string) (*model.CloudProviderRegion, error) {
-	if r := p.RegionByName(region); r != nil {
-		return r, nil
-	}
-	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "region" attribute`, region))
 }
 
 // lookupNodeType finds the instance of a Standard cluster in the instances of
@@ -170,25 +157,6 @@ func lookupVersion(meta *scylla.Cloudmeta, version string) (*model.ScyllaVersion
 		return v, nil
 	}
 	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "scylla_version" attribute`, version))
-}
-
-// cloudAccountID returns the cloud account that gets the cluster: the BYOA
-// account byoaID, or the active account of ScyllaDB when byoaID is 0.
-func cloudAccountID(ctx context.Context, c *scylla.Client, p *scylla.CloudProvider, byoaID int64) (int64, error) {
-	if byoaID != 0 {
-		return byoaID, nil
-	}
-
-	accounts, err := c.ListCloudAccounts(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("cannot read the cloud accounts: %w", err)
-	}
-
-	ca := model.FindScyllaCloudAccount(accounts, p.CloudProvider.ID)
-	if ca == nil {
-		return 0, fmt.Errorf("ScyllaDB Cloud has no active cloud account of its own for %s", p.CloudProvider.Name)
-	}
-	return ca.ID, nil
 }
 
 func sortedStrings(s *schema.Set) []string {
