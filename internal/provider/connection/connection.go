@@ -303,7 +303,7 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 	d.SetId(strconv.FormatInt(connID, 10))
 
 	const notReady = "Cluster connection %d of cluster %d is not ready"
-	err = waitForClusterConnection(ctx, c, int64(clusterID), connID, "ACTIVE")
+	err = waitForClusterConnection(ctx, c, int64(clusterID), connID, "ACTIVE", d.Timeout(schema.TimeoutCreate))
 	if err != nil {
 		return diagerr.Errorf(err, notReady, connID, clusterID)
 	}
@@ -314,7 +314,7 @@ func resourceClusterConnectionCreate(ctx context.Context, d *schema.ResourceData
 			Name:     r.Name,
 			CIDRList: r.CIDRList,
 			Status:   status,
-		})
+		}, d.Timeout(schema.TimeoutCreate))
 		if err != nil {
 			return diagerr.Errorf(err, "Cannot set the status of cluster connection %d of cluster %d to %s", connID, clusterID, status)
 		}
@@ -447,7 +447,7 @@ func resourceClusterConnectionUpdate(ctx context.Context, d *schema.ResourceData
 			Name:     name,
 			CIDRList: cidrlist,
 			Status:   status,
-		})
+		}, d.Timeout(schema.TimeoutUpdate))
 	}
 
 	const failed = "Cannot update cluster connection %d of cluster %d"
@@ -484,7 +484,7 @@ func resourceClusterConnectionDelete(ctx context.Context, d *schema.ResourceData
 		}
 		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
-	if err := waitForClusterConnection(ctx, c, int64(clusterID), connID, "DELETED"); err != nil {
+	if err := waitForClusterConnection(ctx, c, int64(clusterID), connID, "DELETED", d.Timeout(schema.TimeoutDelete)); err != nil {
 		return diagerr.Errorf(err, failed, connID, clusterID)
 	}
 	return nil
@@ -492,11 +492,11 @@ func resourceClusterConnectionDelete(ctx context.Context, d *schema.ResourceData
 
 // updateClusterConnection sends the update and waits until the connection has
 // the status of req.
-func updateClusterConnection(ctx context.Context, c *scylla.Client, clusterID, connID int64, req *model.ClusterConnectionUpdateRequest) error {
+func updateClusterConnection(ctx context.Context, c *scylla.Client, clusterID, connID int64, req *model.ClusterConnectionUpdateRequest, timeout time.Duration) error {
 	if err := c.UpdateClusterConnections(ctx, clusterID, connID, req); err != nil {
 		return err
 	}
-	return waitForClusterConnection(ctx, c, clusterID, connID, req.Status)
+	return waitForClusterConnection(ctx, c, clusterID, connID, req.Status, timeout)
 }
 
 // usesPUT reports whether the update of d sends a PUT and not a PATCH. Only a
@@ -531,12 +531,12 @@ func connectionPendingStatuses(target string) []string {
 	return pending
 }
 
-func waitForClusterConnection(ctx context.Context, c *scylla.Client, clusterID, connectionID int64, targetStatus string) error {
+func waitForClusterConnection(ctx context.Context, c *scylla.Client, clusterID, connectionID int64, targetStatus string, timeout time.Duration) error {
 	stateConf := &retry.StateChangeConf{
 		Pending: connectionPendingStatuses(targetStatus),
 		Target:  []string{targetStatus},
 		Refresh: func() (interface{}, string, error) {
-			conn, err := c.GetClusterConnection(context.Background(), clusterID, connectionID)
+			conn, err := c.GetClusterConnection(ctx, clusterID, connectionID)
 			switch {
 			case err == nil:
 				return 0, conn.Status, nil
@@ -547,7 +547,7 @@ func waitForClusterConnection(ctx context.Context, c *scylla.Client, clusterID, 
 			}
 		},
 		Delay:   clusterConnectionRetryDelay,
-		Timeout: clusterConnectionRetryTimeout,
+		Timeout: timeout,
 	}
 
 	_, err := stateConf.WaitForStateContext(ctx)

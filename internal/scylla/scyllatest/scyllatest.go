@@ -194,6 +194,16 @@ func TimeOutAfterSend(c *scylla.Client) {
 	})
 }
 
+// OnRequest makes c call f with each request of the API, not of c.V2, before
+// c sends it.
+func OnRequest(c *scylla.Client, f func(*http.Request)) {
+	next := transport(c)
+	c.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		f(r)
+		return next.RoundTrip(r)
+	})
+}
+
 func transport(c *scylla.Client) http.RoundTripper {
 	if c.HTTPClient.Transport == nil {
 		return http.DefaultTransport
