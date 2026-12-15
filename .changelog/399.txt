@@ -1,0 +1,7 @@
+```release-note:bug
+data-source/scylladbcloud_cql_auth: Apply the `timeouts.read` value, which the read ignored before
+```
+
+```release-note:bug
+data-source/scylladbcloud_serverless_bundle: Apply the `timeouts.read` value, which the read ignored before
+```
