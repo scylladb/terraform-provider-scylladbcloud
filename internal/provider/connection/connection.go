@@ -113,10 +113,12 @@ func ResourceClusterConnection() *schema.Resource {
 				Type:        schema.TypeInt,
 			},
 			"datacenter": {
-				Description: "Cluster datacenter name",
-				Required:    true,
-				ForceNew:    true,
-				Type:        schema.TypeString,
+				Description:           "Cluster datacenter name, in any letter case. Changing it to another datacenter replaces the connection.",
+				Required:              true,
+				ForceNew:              true,
+				Type:                  schema.TypeString,
+				DiffSuppressFunc:      schemautils.SuppressCaseDiff,
+				DiffSuppressOnRefresh: true,
 			},
 			"cidrlist": {
 				Description: "List of CIDRs to route to the cluster connection",

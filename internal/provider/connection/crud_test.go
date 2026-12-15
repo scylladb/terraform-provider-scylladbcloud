@@ -335,6 +335,41 @@ func TestImportConnectionClusterError(t *testing.T) {
 	require.ErrorContains(t, err, "cannot read cluster 3: API error")
 }
 
+// The create finds the datacenter in any letter case, and the API returns
+// its own letter case. Only another name replaces the connection.
+func TestConnectionDatacenterCase(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		stateDC string
+	}{
+		{name: "configuration in another letter case", stateDC: "aws_us_east_1"},
+		// A refresh of an earlier version stored the API name.
+		{name: "state with the API name", stateDC: "AWS_US_EAST_1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := scyllatest.New(t)
+			c := srv.MetaClient(t)
+			srv.ServeCluster(scyllatest.Cluster(3))
+			// A replace plans a create, which looks up the datacenter.
+			srv.ServeDatacenters(3)
+			srv.Reply(http.MethodGet, connectionPath, testConnection("ACTIVE"))
+			config := connectionConfig()
+			config["datacenter"] = "aws_us_east_1"
+
+			state, diags := providertest.Read(t, ResourceClusterConnection(), c,
+				providertest.State("9", map[string]string{"cluster_id": "3", "datacenter": tt.stateDC}))
+			require.False(t, diags.HasError(), "%v", diags)
+			require.Equal(t, tt.stateDC, state.Attributes["datacenter"])
+
+			diff, err := providertest.Plan(t, ResourceClusterConnection(), c, state, config)
+			require.NoError(t, err)
+			require.True(t, diff == nil || diff.Empty(), "unexpected change: %v", diff)
+		})
+	}
+}
+
 func TestReadConnectionGone(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

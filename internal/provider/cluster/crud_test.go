@@ -294,6 +294,25 @@ func TestReadClusterSkipsVectorSearchNodes(t *testing.T) {
 	}
 }
 
+// The API gives a DNS name to at most 3 nodes of a datacenter. The other
+// nodes have an empty DNS name, which node_dns_names must not get.
+func TestReadClusterSkipsEmptyNodeDNSNames(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	c := srv.MetaClient(t)
+	cl := scyllatest.Cluster(3)
+	cl.Nodes = scyllatest.Nodes(cl.ID, 4)
+	cl.Nodes[3].DNS = ""
+	serveCluster(srv, cl)
+
+	state, diags := providertest.Read(t, ResourceCluster(), c, providertest.State("3", nil))
+	require.False(t, diags.HasError(), "%v", diags)
+
+	require.Equal(t, "3", state.Attributes["node_dns_names.#"])
+	require.NotContains(t, state.Attributes, fmt.Sprintf("node_dns_names.%d", schema.HashString("")))
+	require.Equal(t, "4", state.Attributes["node_private_ips.#"])
+}
+
 // Read waits for a create that is still running, for example after an
 // interrupted apply.
 func TestReadClusterWaitsForCreate(t *testing.T) {

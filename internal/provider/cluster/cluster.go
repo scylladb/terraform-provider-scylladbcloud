@@ -241,7 +241,7 @@ func ResourceCluster() *schema.Resource {
 				}},
 			},
 			"node_dns_names": {
-				Description: "The cluster nodes DNS names.",
+				Description: "The DNS names of the cluster nodes. ScyllaDB Cloud gives a DNS name only to some nodes, so the set can have fewer items than `node_count`.",
 				Computed:    true,
 				Type:        schema.TypeSet,
 				Elem:        schema.TypeString,

@@ -1,3 +1,0 @@
-```release-note:bug
-resource/scylladbcloud_cluster: Correct the docs of `scaling` fields that named defaults ScyllaDB Cloud does not use
-```
