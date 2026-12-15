@@ -79,17 +79,23 @@ func (c *Client) GetClusterBroadcastType(ctx context.Context, clusterID int64) (
 	return result.Cluster.BroadcastType, nil
 }
 
-func (c *Client) GetCluster(ctx context.Context, clusterID int64) (*model.Cluster, error) {
-	var result struct {
-		Cluster model.Cluster `json:"cluster"`
-	}
+// GetClusterDetails returns the cluster with all its datacenters and nodes,
+// from one request. The datacenters have no Scaling and no Topology.
+func (c *Client) GetClusterDetails(ctx context.Context, clusterID int64) (*model.Cluster, error) {
+	var result model.ClusterDetails
 
 	path := fmt.Sprintf("/account/%d/cluster/%d", c.AccountID, clusterID)
 	if err := c.get(ctx, path, &result, "enriched", "true"); err != nil {
 		return nil, err
 	}
+	return &result.Cluster, nil
+}
 
-	cluster := &result.Cluster
+func (c *Client) GetCluster(ctx context.Context, clusterID int64) (*model.Cluster, error) {
+	cluster, err := c.GetClusterDetails(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
 
 	// Fetch datacenter topology if we have exactly one datacenter.
 	// The GetCluster API doesn't return the Topology field which contains
