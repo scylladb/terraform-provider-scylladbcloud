@@ -54,6 +54,12 @@ func (c *Client) listInstances(ctx context.Context, providerID, regionID int64, 
 	return result.Instances, nil
 }
 
+// ListNewClusterInstances lists the instance types that the ScyllaDB Cloud
+// console offers for a new cluster in a region.
+func (c *Client) ListNewClusterInstances(ctx context.Context, providerID, regionID int64) ([]model.CloudProviderInstance, error) {
+	return c.listInstances(ctx, providerID, regionID, "target", "NEW_CLUSTER")
+}
+
 // GetClusterBroadcastType returns the broadcast type of a cluster, PRIVATE or
 // PUBLIC. ListClusters does not return it. Unlike GetCluster, it also works
 // for a cluster that does not have exactly one datacenter. It decodes only

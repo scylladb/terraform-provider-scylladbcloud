@@ -66,6 +66,10 @@ var metadataOffAttrs = map[string]map[string]any{
 	"scylladbcloud_serverless_bundle": {
 		"cluster_id": 3,
 	},
+	"scylladbcloud_regions":            {"cloud": "AWS"},
+	"scylladbcloud_node_types":         {"cloud": "AWS", "region": scyllatest.AWSRegion},
+	"scylladbcloud_scylla_versions":    {},
+	"scylladbcloud_availability_zones": {"cloud": "AWS", "region": scyllatest.AWSRegion},
 }
 
 // configureWithoutMetadata configures the provider with metadata = false

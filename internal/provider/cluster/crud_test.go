@@ -208,7 +208,7 @@ func TestCreateClusterInvalidConfig(t *testing.T) {
 		wantErr string
 	}{
 		{name: "unknown cloud", change: map[string]any{"cloud": "AZURE"}, wantErr: `unrecognized value "AZURE" for "cloud" attribute`},
-		{name: "unknown region", change: map[string]any{"region": "mars-1"}, wantErr: `unrecognized value "mars-1" for "region" attribute`},
+		{name: "unknown region", change: map[string]any{"region": "mars-1"}, wantErr: `unrecognized value "mars-1" for "region" attribute: the scylladbcloud_regions data source lists the regions of AWS`},
 		{name: "unknown node type", change: map[string]any{"node_type": "i3.metal"}, wantErr: `unsupported node_type "i3.metal" in region us-east-1`},
 		{
 			name:    "node type with another disk size",

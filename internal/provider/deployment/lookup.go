@@ -27,7 +27,10 @@ func LookupRegion(p *scylla.CloudProvider, region string) (*model.CloudProviderR
 	if r := p.RegionByName(region); r != nil {
 		return r, nil
 	}
-	return nil, diagerr.Config(fmt.Errorf(`unrecognized value %q for "region" attribute`, region))
+	return nil, diagerr.Config(fmt.Errorf(
+		`unrecognized value %q for "region" attribute: the scylladbcloud_regions data source lists the regions of %s`,
+		region, p.CloudProvider.Name,
+	))
 }
 
 // CloudAccountID returns the cloud account that gets the cluster: the BYOA

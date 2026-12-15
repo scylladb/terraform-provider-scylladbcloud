@@ -9,6 +9,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cluster"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/connection"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cqlauth"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/deployment"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/serverless"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/stack"
@@ -98,8 +99,12 @@ func New(context.Context) *schema.Provider {
 		},
 
 		DataSourcesMap: map[string]*schema.Resource{
-			"scylladbcloud_cql_auth":          requireMetadataDataSource(cqlauth.DataSourceCQLAuth()),
-			"scylladbcloud_serverless_bundle": requireMetadataDataSource(serverless.DataSourceServerlessBundle()),
+			"scylladbcloud_cql_auth":           requireMetadataDataSource(cqlauth.DataSourceCQLAuth()),
+			"scylladbcloud_serverless_bundle":  requireMetadataDataSource(serverless.DataSourceServerlessBundle()),
+			"scylladbcloud_regions":            requireMetadataDataSource(deployment.DataSourceRegions()),
+			"scylladbcloud_node_types":         requireMetadataDataSource(deployment.DataSourceNodeTypes()),
+			"scylladbcloud_scylla_versions":    requireMetadataDataSource(deployment.DataSourceScyllaVersions()),
+			"scylladbcloud_availability_zones": requireMetadataDataSource(deployment.DataSourceAvailabilityZones()),
 		},
 
 		ResourcesMap: map[string]*schema.Resource{
