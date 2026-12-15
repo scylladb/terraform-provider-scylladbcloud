@@ -12,6 +12,15 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
+// GetDefaultAccount returns the account of the API token.
+func (c *Client) GetDefaultAccount(ctx context.Context) (*model.Account, error) {
+	var result model.Account
+	if err := c.get(ctx, "/account/default", &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (c *Client) ListCloudProviders(ctx context.Context) ([]model.CloudProvider, error) {
 	var result model.CloudProviders
 	if err := c.get(ctx, "/deployment/cloud-providers", &result); err != nil {

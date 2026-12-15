@@ -292,15 +292,12 @@ func (c *Client) queueRequest(ctx context.Context, method, path string, requestB
 }
 
 func (c *Client) findAndSaveAccountID(ctx context.Context) error {
-	var result struct {
-		AccountID int64 `json:"accountId"`
-	}
-
-	if err := c.get(ctx, "/account/default", &result); err != nil {
+	account, err := c.GetDefaultAccount(ctx)
+	if err != nil {
 		return err
 	}
 
-	c.AccountID = result.AccountID
+	c.AccountID = account.AccountID
 
 	return nil
 }

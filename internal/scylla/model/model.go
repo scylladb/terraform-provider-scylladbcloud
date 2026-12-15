@@ -13,6 +13,15 @@ type CloudProvider struct {
 	RootAccountID string `json:"rootAccountID"`
 }
 
+// Account is the account of the API token, with the role of the token user
+// in it.
+type Account struct {
+	AccountID     int64  `json:"accountId"`
+	Name          string `json:"name"`
+	AccountStatus string `json:"accountStatus"`
+	Role          string `json:"role"`
+}
+
 type CloudAccount struct {
 	ID              int64  `json:"id"`
 	CloudProviderID int64  `json:"cloudProviderId"`
