@@ -1,0 +1,7 @@
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Stop a replace in each plan when `datacenter` differs only in letter case
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster: Fix an empty value in `node_dns_names` for datacenters with more than 3 nodes
+```
