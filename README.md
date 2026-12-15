@@ -8,7 +8,7 @@ The provider is using [ScyllaDB Cloud REST API](https://cloud.docs.scylladb.com/
 ### Prerequisites
 
 * Terrafrom 0.13+
-* Go 1.18 (to build the provider plugin)
+* Go 1.26 (to build the provider plugin)
 * [ScyllaDB Cloud](https://cloud.scylladb.com/) Account
 * [ScyllaDB Cloud API Token](https://cloud.docs.scylladb.com/stable/api-docs/create-api-token.html)
 
