@@ -120,8 +120,8 @@ Optional:
 
 Required:
 
-- `min_gb` (Number) Minimum physical storage, in gigabytes, to keep provisioned across the cluster. The cluster will not scale below this threshold. If omitted, ScyllaDB Cloud manages baseline storage dynamically.
-- `target_utilization` (Number) Target storage utilization as a fraction between 0 and 1 (e.g. 0.75 = 75%). The autoscaler adds or removes capacity to maintain this level. Defaults to 0.8. Maximum is 0.9. For write-intensive workloads, values below 0.85 are recommended to provide headroom before the autoscaler triggers.
+- `min_gb` (Number) Minimum physical storage, in gigabytes, to keep provisioned across the cluster. The cluster will not scale below this threshold. Set to 0 for no minimum.
+- `target_utilization` (Number) Target storage utilization as a fraction (e.g. 0.75 = 75%). The autoscaler adds or removes capacity to maintain this level. ScyllaDB Cloud accepts values from 0.7 to 0.9. For write-intensive workloads, values below 0.85 are recommended to provide headroom before the autoscaler triggers.
 
 
 <a id="nestedblock--scaling--vcpu_policy"></a>
@@ -129,7 +129,7 @@ Required:
 
 Required:
 
-- `min` (Number) Minimum vCPU count to maintain across the cluster. The cluster will not scale below this compute baseline. If omitted, ScyllaDB Cloud manages compute capacity dynamically.
+- `min` (Number) Minimum vCPU count to maintain across the cluster. The cluster will not scale below this compute baseline. Set to 0 for no minimum.
 
 
 

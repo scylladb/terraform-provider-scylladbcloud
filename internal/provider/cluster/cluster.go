@@ -210,13 +210,13 @@ func ResourceCluster() *schema.Resource {
 						Elem: &schema.Resource{Schema: map[string]*schema.Schema{
 							"min_gb": {
 								Description: "Minimum physical storage, in gigabytes, to keep provisioned across the cluster. " +
-									"The cluster will not scale below this threshold. If omitted, ScyllaDB Cloud manages baseline storage dynamically.",
+									"The cluster will not scale below this threshold. Set to 0 for no minimum.",
 								Required: true,
 								Type:     schema.TypeInt,
 							},
 							"target_utilization": {
-								Description: "Target storage utilization as a fraction between 0 and 1 (e.g. 0.75 = 75%). " +
-									"The autoscaler adds or removes capacity to maintain this level. Defaults to 0.8. Maximum is 0.9. " +
+								Description: "Target storage utilization as a fraction (e.g. 0.75 = 75%). " +
+									"The autoscaler adds or removes capacity to maintain this level. ScyllaDB Cloud accepts values from 0.7 to 0.9. " +
 									"For write-intensive workloads, values below 0.85 are recommended to provide headroom before the autoscaler triggers.",
 								Required:         true,
 								Type:             schema.TypeFloat,
@@ -232,7 +232,7 @@ func ResourceCluster() *schema.Resource {
 						Elem: &schema.Resource{Schema: map[string]*schema.Schema{
 							"min": {
 								Description: "Minimum vCPU count to maintain across the cluster. The cluster will not scale below this compute baseline. " +
-									"If omitted, ScyllaDB Cloud manages compute capacity dynamically.",
+									"Set to 0 for no minimum.",
 								Required: true,
 								Type:     schema.TypeInt,
 							},
