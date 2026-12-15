@@ -73,7 +73,7 @@ func ResourceVectorSearch() *schema.Resource {
 				ValidateFunc: validation.IntAtLeast(1),
 			},
 			"node_type": {
-				Description:           "Instance type of the vector search nodes, for example `r7g.large`. Vector search nodes have their own instance types, which are different from the instance types of the cluster nodes. A change replaces the nodes one at a time. If ScyllaDB Cloud no longer offers the type of the nodes, the plan shows a change to the configured type. When the nodes have more than one type, for example after a failed change, it shows all the types, separated by commas, and the plan changes all nodes to the configured type.",
+				Description:           "Instance type of the vector search nodes, for example `r7g.large`. Vector search nodes have their own instance types, which are different from the instance types of the cluster nodes. The `scylladbcloud_vector_search_node_types` data source lists them. A change replaces the nodes one at a time. If ScyllaDB Cloud no longer offers the type of the nodes, the plan shows a change to the configured type. When the nodes have more than one type, for example after a failed change, it shows all the types, separated by commas, and the plan changes all nodes to the configured type.",
 				Required:              true,
 				Type:                  schema.TypeString,
 				DiffSuppressFunc:      schemautils.SuppressCaseDiff,

@@ -79,6 +79,7 @@ type CloudProviderInstance struct {
 	SubscriptionCostHourly      json.Number `json:"subscriptionCostHourly"`
 	InstanceCostHourly          json.Number `json:"instanceCostHourly"`
 	Family                      string      `json:"instanceFamily"`
+	FreeTier                    bool        `json:"freeTier"`
 }
 
 type CloudProviderRegions struct {

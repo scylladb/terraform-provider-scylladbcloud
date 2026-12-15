@@ -35,8 +35,8 @@ const (
 
 // Instances are the instance types of the AWS region.
 var Instances = []model.CloudProviderInstance{
-	{ID: InstanceID, ExternalID: InstanceType, CloudProviderID: AWSProviderID, TotalStorage: InstanceDiskSize, Family: "i4i"},
-	{ID: LargeInstanceID, ExternalID: LargeInstance, CloudProviderID: AWSProviderID, TotalStorage: 937, Family: "i4i"},
+	{ID: InstanceID, ExternalID: InstanceType, CloudProviderID: AWSProviderID, TotalStorage: InstanceDiskSize, Family: "i4i", CPUCount: 2, Memory: 16384},
+	{ID: LargeInstanceID, ExternalID: LargeInstance, CloudProviderID: AWSProviderID, TotalStorage: 937, Family: "i4i", CPUCount: 4, Memory: 32768},
 }
 
 // MetaClient serves the metadata with ServeMeta and returns Client with Meta
@@ -68,7 +68,10 @@ func (s *Server) ServeMeta() {
 		{ID: GCPProviderID, Name: "GCP"},
 	}})
 	s.Reply(http.MethodGet, fmt.Sprintf("/deployment/cloud-provider/%d/regions", AWSProviderID), model.CloudProviderRegions{
-		Regions: []model.CloudProviderRegion{{ID: AWSRegionID, ExternalID: AWSRegion, CloudProviderID: AWSProviderID}},
+		Regions: []model.CloudProviderRegion{{
+			ID: AWSRegionID, ExternalID: AWSRegion, CloudProviderID: AWSProviderID,
+			FullName: "US East (N. Virginia)", Continent: "America",
+		}},
 	})
 	s.Reply(http.MethodGet, fmt.Sprintf("/deployment/cloud-provider/%d/regions", GCPProviderID), model.CloudProviderRegions{
 		Regions: []model.CloudProviderRegion{{ID: GCPRegionID, ExternalID: GCPRegion, CloudProviderID: GCPProviderID}},
