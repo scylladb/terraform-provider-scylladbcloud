@@ -41,8 +41,15 @@ data "scylladbcloud_availability_zones" "test" {
   region = var.region
 }
 
+data "scylladbcloud_cloud_accounts" "test" {}
+
 locals {
   versions = data.scylladbcloud_scylla_versions.test.versions
+}
+
+# The accounts of ScyllaDB have IDs below 1000.
+output "only_byoa_accounts" {
+  value = alltrue([for a in data.scylladbcloud_cloud_accounts.test.cloud_accounts : a.byoa_id >= 1000])
 }
 
 output "has_region" {
