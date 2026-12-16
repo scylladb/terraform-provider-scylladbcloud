@@ -79,11 +79,11 @@ func SweepClusters(ctx context.Context, c *scylla.Client, logf func(format strin
 // rejects these calls for other clusters. The cluster list does not give the
 // broadcast type, so sweepNetwork reads it for each cluster.
 func sweepNetwork(ctx context.Context, c *scylla.Client, cl model.ClusterSummary, logf func(format string, args ...any)) error {
-	broadcast, err := c.GetClusterBroadcastType(ctx, cl.ID)
+	network, err := c.GetClusterNetwork(ctx, cl.ID)
 	if err != nil {
 		return fmt.Errorf("cannot read the broadcast type: %w", err)
 	}
-	if broadcast != "PRIVATE" {
+	if !network.IsPrivate() {
 		return nil
 	}
 
