@@ -114,9 +114,14 @@ jobs:
         timeout-minutes: 35
         run: make sweep
 
+      # go test cannot set the order of parallel tests. When the slowest test
+      # starts last, it runs alone for most of its time. So a full run starts
+      # it in its own process, at the same time as the other tests. Then up to
+      # 4 clusters exist at the same time, not 3.
       - name: Run the acceptance tests
         timeout-minutes: 130
         env:
+          SLOW_TEST: ^TestAccScyllaDBCloudCluster_clientEncryptionModeAWS$
           RUN: ${{ inputs.run || '.*' }}
           TARGET: ${{ inputs.short && 'testacc-short' || 'testacc' }}
           # The debug logs go to files, not to the job log: one file for
@@ -128,7 +133,18 @@ jobs:
           GOTESTSUM_JSONFILE: ${{ github.workspace }}/acceptance-logs/go-test.json
         run: |
           mkdir -p "$LOG_DIR"
-          make "$TARGET" run="$RUN"
+          if [ "$TARGET" != testacc ] || [ "$RUN" != '.*' ]; then
+            make "$TARGET" run="$RUN"
+            exit
+          fi
+          GOTESTSUM_JSONFILE="$LOG_DIR/go-test-slow.json" \
+            make testacc run="$SLOW_TEST" pkgs=./internal/provider > "$LOG_DIR/slow-test.txt" 2>&1 &
+          slow_pid=$!
+          status=0
+          make testacc skip="$SLOW_TEST" || status=$?
+          wait "$slow_pid" || status=$?
+          cat "$LOG_DIR/slow-test.txt"
+          exit "$status"
 
       # Shows the result of each test and package. After a go test timeout,
       # the lines name the tests that hung. The events replay as go test -v
@@ -137,12 +153,14 @@ jobs:
       - name: Write the summary
         if: always()
         run: |
-          [ -f "$LOG_DIR/go-test.json" ] || exit 0
+          shopt -s nullglob
+          events=("$LOG_DIR"/go-test*.json)
+          [ "${#events[@]}" -gt 0 ] || exit 0
           {
             echo "### Acceptance tests, Terraform $TERRAFORM_VERSION"
             echo '```'
             go tool gotestsum --format standard-verbose --hide-summary=all \
-              --raw-command -- cat "$LOG_DIR/go-test.json" \
+              --raw-command -- cat "${events[@]}" \
               | grep -E '^\s*--- (FAIL|PASS|SKIP)|^(ok|FAIL)\s|^panic: |^\s+running tests:|^\s+Test\w+ \(' \
               | grep -v 'no tests to run' | tee "$LOG_DIR/summary.txt" || true
             echo '```'
