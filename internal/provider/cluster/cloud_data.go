@@ -188,7 +188,7 @@ func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAcc
 	}
 
 	// Validate available AZ IDs.
-	availableAZs, err := c.ListAvailabilityZoneIDs(ctx, cloudAccountID, regionID)
+	availableAZs, err := c.ListAvailabilityZoneIDs(ctx, cloudAccountID, regionID, 0)
 	if err != nil {
 		return fmt.Errorf("cannot read the availability zones of the region: %w", err)
 	}

@@ -301,14 +301,25 @@ func (c *Client) ListCloudAccounts(ctx context.Context) ([]model.CloudAccount, e
 	return result, nil
 }
 
-func (c *Client) ListAvailabilityZoneIDs(ctx context.Context, cloudAccountID int64, regionID int64) ([]string, error) {
-	var result []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+// ListAvailabilityZoneIDs lists the availability zones of a region in a cloud
+// account, in sorted order. An instanceTypeID other than 0 keeps only the zones
+// that offer the instance type. The API ignores an ID that does not exist and
+// returns all zones.
+func (c *Client) ListAvailabilityZoneIDs(ctx context.Context, cloudAccountID, regionID, instanceTypeID int64) ([]string, error) {
+	var (
+		result []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		query []string
+	)
+
+	if instanceTypeID != 0 {
+		query = append(query, "instanceTypeId", strconv.FormatInt(instanceTypeID, 10))
 	}
 
 	path := fmt.Sprintf("/account/%d/cloud-account/%d/region/%d/zones", c.AccountID, cloudAccountID, regionID)
-	if err := c.get(ctx, path, &result); err != nil {
+	if err := c.get(ctx, path, &result, query...); err != nil {
 		return nil, err
 	}
 
