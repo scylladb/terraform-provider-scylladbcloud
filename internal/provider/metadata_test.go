@@ -80,6 +80,7 @@ var metadataOffAttrs = map[string]map[string]any{
 	"data.scylladbcloud_availability_zones":       {"cloud": "AWS", "region": scyllatest.AWSRegion},
 	"data.scylladbcloud_account":                  {},
 	"data.scylladbcloud_account_certificate":      {},
+	"data.scylladbcloud_cloud_accounts":           {},
 	"data.scylladbcloud_vpc_peerings":             {"cluster_id": 3},
 	"data.scylladbcloud_cluster_connections":      {"cluster_id": 3},
 }

@@ -112,6 +112,7 @@ func New(context.Context) *schema.Provider {
 			"scylladbcloud_availability_zones":       requireMetadataDataSource(deployment.DataSourceAvailabilityZones()),
 			"scylladbcloud_account":                  requireMetadataDataSource(account.DataSourceAccount()),
 			"scylladbcloud_account_certificate":      requireMetadataDataSource(account.DataSourceAccountCertificate()),
+			"scylladbcloud_cloud_accounts":           requireMetadataDataSource(deployment.DataSourceCloudAccounts()),
 			"scylladbcloud_vpc_peerings":             requireMetadataDataSource(vpcpeering.DataSourceVPCPeerings()),
 			"scylladbcloud_cluster_connections":      requireMetadataDataSource(connection.DataSourceClusterConnections()),
 		},

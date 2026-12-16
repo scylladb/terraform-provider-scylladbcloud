@@ -27,13 +27,24 @@ type CloudAccount struct {
 	CloudProviderID int64  `json:"cloudProviderId"`
 	Owner           string `json:"owner"`
 	State           string `json:"state"`
+	Properties      struct {
+		// ExternalID is the AWS account ID or, despite its JSON name, the
+		// GCP project. The API sends it only for a customer account.
+		ExternalID string `json:"awsAccountId"`
+	} `json:"properties"`
+}
+
+// IsBYOA reports whether the cloud account belongs to the customer and not
+// to ScyllaDB.
+func (ca CloudAccount) IsBYOA() bool {
+	return ca.Owner != "Scylla"
 }
 
 // FindScyllaCloudAccount returns the active Scylla-owned cloud account
 // for the given cloud provider ID, or nil if none is found.
 func FindScyllaCloudAccount(accounts []CloudAccount, cloudProviderID int64) *CloudAccount {
 	for _, ca := range accounts {
-		if ca.CloudProviderID == cloudProviderID && ca.Owner == "Scylla" && ca.State == "ACTIVE" {
+		if ca.CloudProviderID == cloudProviderID && !ca.IsBYOA() && ca.State == "ACTIVE" {
 			return &ca
 		}
 	}
