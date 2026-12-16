@@ -414,6 +414,29 @@ func TestAllowlistRuleConfigErrors(t *testing.T) {
 	})
 }
 
+func TestNotificationEmailsConfigErrors(t *testing.T) {
+	t.Parallel()
+	const emails = `resource "scylladbcloud_notification_emails" "test" {
+  emails = [%q]
+}
+`
+	runConfigCases(t, []configCase{
+		// ScyllaDB Cloud accepts each address that net/mail parses.
+		{name: "address with a name", config: fmt.Sprintf(emails, "Ops Team <ops@example.com>")},
+		{
+			name:   "address without a domain",
+			config: fmt.Sprintf(emails, "ops"),
+			err: `emails: "ops" is not a valid email address (mail: missing '@' or angle-addr). ` +
+				`Use an address such as "ops@example.com" or "Ops <ops@example.com>"`,
+		},
+		{
+			name:   "two addresses in one item",
+			config: fmt.Sprintf(emails, "a@example.com, b@example.com"),
+			err:    `emails: "a@example.com, b@example.com" is not a valid email address (mail: expected single address`,
+		},
+	})
+}
+
 func TestVPCPeeringConfigErrors(t *testing.T) {
 	t.Parallel()
 	const peering = `resource "scylladbcloud_vpc_peering" "test" {

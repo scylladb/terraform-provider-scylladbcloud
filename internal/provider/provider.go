@@ -11,6 +11,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/cqlauth"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/deployment"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/diagerr"
+	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/notificationemails"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/serverless"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/stack"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/provider/vectorsearch"
@@ -109,12 +110,13 @@ func New(context.Context) *schema.Provider {
 		},
 
 		ResourcesMap: map[string]*schema.Resource{
-			"scylladbcloud_cluster":            requireMetadata(cluster.ResourceCluster()),
-			"scylladbcloud_allowlist_rule":     requireMetadata(allowlistrule.ResourceAllowlistRule()),
-			"scylladbcloud_vpc_peering":        requireMetadata(vpcpeering.ResourceVPCPeering()),
-			"scylladbcloud_serverless_cluster": requireMetadata(serverless.ResourceServerlessCluster()),
-			"scylladbcloud_cluster_connection": requireMetadata(connection.ResourceClusterConnection()),
-			"scylladbcloud_vector_search":      requireMetadata(vectorsearch.ResourceVectorSearch()),
+			"scylladbcloud_cluster":             requireMetadata(cluster.ResourceCluster()),
+			"scylladbcloud_allowlist_rule":      requireMetadata(allowlistrule.ResourceAllowlistRule()),
+			"scylladbcloud_vpc_peering":         requireMetadata(vpcpeering.ResourceVPCPeering()),
+			"scylladbcloud_serverless_cluster":  requireMetadata(serverless.ResourceServerlessCluster()),
+			"scylladbcloud_cluster_connection":  requireMetadata(connection.ResourceClusterConnection()),
+			"scylladbcloud_vector_search":       requireMetadata(vectorsearch.ResourceVectorSearch()),
+			"scylladbcloud_notification_emails": requireMetadata(notificationemails.ResourceNotificationEmails()),
 			// The internal Stacks automation uses this resource with
 			// metadata = false. It sends no request with the account ID.
 			"scylladbcloud_stack": stack.ResourceStack(),

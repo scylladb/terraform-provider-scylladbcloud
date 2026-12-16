@@ -74,6 +74,25 @@ func TestCreateClusterRetry(t *testing.T) {
 	}
 }
 
+// The notification email POST replaces the list, so a second send changes
+// nothing. A gateway timeout must not fail it.
+func TestSetNotificationEmailsRetry(t *testing.T) {
+	t.Parallel()
+	const path = "/account/1/notifications/email"
+	srv := scyllatest.New(t)
+	srv.Sequence(http.MethodPost, path,
+		scyllatest.Response{Status: http.StatusGatewayTimeout},
+		scyllatest.Response{Data: map[string]any{}},
+	)
+	c := srv.Client(t)
+	c.Retry = retrier.New(retrier.ConstantBackoff(3, time.Millisecond), scylla.DefaultClassifier)
+
+	err := c.SetNotificationEmails(context.Background(), []string{"ops@example.com"})
+
+	require.NoError(t, err)
+	require.Len(t, srv.CallsTo(http.MethodPost, path), 2)
+}
+
 // No write that creates something or queues a cluster request is sent again
 // after an answer that shows the API may have run it, also when the client
 // retries other requests.

@@ -60,6 +60,9 @@ var metadataOffAttrs = map[string]map[string]any{
 		"node_count": 2,
 		"node_type":  "r7g.large",
 	},
+	"scylladbcloud_notification_emails": {
+		"emails": []any{"ops@example.com"},
+	},
 	"scylladbcloud_cql_auth": {
 		"cluster_id": 3,
 	},
