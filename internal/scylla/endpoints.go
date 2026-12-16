@@ -234,7 +234,7 @@ func (c *Client) ListClusters(ctx context.Context) (clusters []model.ClusterSumm
 
 	path := fmt.Sprintf("/account/%d/clusters", c.AccountID)
 
-	if err := c.get(ctx, path, &result, "enriched", "true"); err != nil {
+	if err := c.get(ctx, path, &result); err != nil {
 		return nil, 0, err
 	}
 

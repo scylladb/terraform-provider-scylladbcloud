@@ -12,14 +12,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
-// placeholderInstance is the instance the API sends for a cluster when it
-// cannot look the instance up, for example while the cluster has no
-// datacenter. All its fields are numbers, environment too.
-const placeholderInstance = `{"id":0,"externalId":"unknown instance","cloudProviderId":1,` +
-	`"memory":0,"localDiskCount":0,"totalStorage":0,"cpuCount":0,"networkSpeed":0,` +
-	`"externalStorageNetworkSpeed":0,"costPerHour":0,"environment":0,` +
-	`"licenseCostOnDemandPerHour":0,"subscriptionCostHourly":0,"instanceCostHourly":0}`
-
 func TestListClusters(t *testing.T) {
 	t.Parallel()
 
@@ -34,9 +26,9 @@ func TestListClusters(t *testing.T) {
 	}{
 		{
 			// The API omits dcCount for a cluster without a datacenter.
-			name: "clusters with a placeholder instance",
-			clusters: `[{"id":42,"status":"QUEUED","dataCenters":null,"instance":` + placeholderInstance + `},` +
-				`{"id":43,"status":"ACTIVE","dcCount":1,"dataCenters":[{"id":5}],"instance":` + placeholderInstance + `}]`,
+			name: "a cluster without a datacenter",
+			clusters: `[{"id":42,"status":"QUEUED","scyllaVersion":"2025.1.0","dataCenters":null},` +
+				`{"id":43,"status":"ACTIVE","scyllaVersion":"2025.1.0","dcCount":1,"dataCenters":[{"id":5}]}]`,
 			want: []model.ClusterSummary{{ID: 42, Status: "QUEUED"}, {ID: 43, Status: "ACTIVE", DCCount: 1}},
 		},
 		{
@@ -63,8 +55,10 @@ func TestListClusters(t *testing.T) {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					return
 				}
-				if got := r.URL.Query().Get("enriched"); got != "true" {
-					t.Errorf(`enriched = %q, want "true"`, got)
+				// With enriched=true, the API also reads the nodes of each X Cloud
+				// cluster, and one failed read fails the whole list.
+				if r.URL.RawQuery != "" {
+					t.Errorf("query = %q, want none", r.URL.RawQuery)
 				}
 				if tt.status != 0 {
 					w.WriteHeader(tt.status)
