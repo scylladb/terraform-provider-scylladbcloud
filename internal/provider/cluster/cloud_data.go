@@ -132,10 +132,7 @@ func lookupNodeType(p *scylla.CloudProvider, instances []model.CloudProviderInst
 			nodeType, diskSize,
 		))
 	}
-	if i := p.InstanceByNameFromInstances(nodeType, instances); i != nil {
-		return i, nil
-	}
-	return nil, diagerr.Config(fmt.Errorf(`unsupported node_type %q in region %s`, nodeType, region))
+	return deployment.LookupNodeType(p, instances, region, nodeType)
 }
 
 func lookupInstanceFamily(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, family string) error {
