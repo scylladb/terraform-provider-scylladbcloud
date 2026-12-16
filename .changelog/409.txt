@@ -1,0 +1,15 @@
+```release-note:new-data-source
+scylladbcloud_cloud_accounts
+```
+
+```release-note:new-data-source
+scylladbcloud_cluster_connections
+```
+
+```release-note:new-data-source
+scylladbcloud_vpc_peerings
+```
+
+```release-note:bug
+resource/scylladbcloud_cluster_connection: Show a clear error when you import an `AWS_PRIVATE_LINK` or `GCP_PRIVATE_SERVICE_CONNECT` connection
+```
