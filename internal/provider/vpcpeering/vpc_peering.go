@@ -16,6 +16,7 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -62,6 +63,8 @@ func ResourceVPCPeering() *schema.Resource {
 			Delete: schema.DefaultTimeout(vpcPeeringDeleteTimeout),
 		},
 
+		ValidateRawResourceConfigFuncs: []schema.ValidateRawResourceConfigFunc{warnDefaultCIDR},
+
 		CustomizeDiff: customdiff.All(planAllowCQL, resourceVPCPeeringCustomizeDiff, planCIDRChange),
 
 		SchemaVersion: 1,
@@ -96,7 +99,7 @@ func ResourceVPCPeering() *schema.Resource {
 				Type:        schema.TypeString,
 			},
 			"peer_cidr_blocks": {
-				Description:      "Peer VPC CIDR block list, not empty. Required for AWS. For GCP, it defaults to the auto mode subnet range of `peer_region` when the plan knows `peer_region` and `cluster_id` and the provider has a default CIDR block for that region, and it is required otherwise. Without it, a configuration that fails this check also fails `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. The order of the blocks is not a change. When `allow_cql` is true and the peer side accepted the peering, a change updates the peering in place, and the connection stays up. When `allow_cql` is false, or the peer side did not accept the peering, a change replaces the peering.",
+				Description:      "Peer VPC CIDR block list, not empty. Always set it: it is required for AWS, and v2.0.0 will require it for GCP too. Until then, a GCP peering without it gets the auto mode subnet range of `peer_region`, which is wrong for a network with other ranges. This default needs a `peer_region` and a `cluster_id` that the plan knows, and a region for which the provider has a default CIDR block. If one of these is missing, the plan fails, and so does `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. The order of the blocks is not a change. When `allow_cql` is true and the peer side accepted the peering, a change updates the peering in place, and the connection stays up. When `allow_cql` is false, or the peer side did not accept the peering, a change replaces the peering.",
 				Optional:         true,
 				Computed:         true,
 				MinItems:         1,
@@ -616,6 +619,26 @@ func sortedStrings(v any) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// warnDefaultCIDR warns when the configuration does not set peer_cidr_blocks.
+// The default is right only for an auto mode GCP network, and the API does
+// not compare it with the peer network. An unknown list is set.
+func warnDefaultCIDR(_ context.Context, req schema.ValidateResourceConfigFuncRequest, resp *schema.ValidateResourceConfigFuncResponse) {
+	config := req.RawConfig
+	if config.IsNull() || !config.IsKnown() || !config.GetAttr("peer_cidr_blocks").IsNull() {
+		return
+	}
+
+	resp.Diagnostics = append(resp.Diagnostics, diag.Diagnostic{
+		Severity: diag.Warning,
+		Summary:  "peer_cidr_blocks is not set and will be required in v2.0.0",
+		Detail: "AWS peerings already require it. " +
+			"For GCP, the provider uses the default range of peer_region in an auto mode network. " +
+			"If your network has a different range, the cluster firewall does not allow it. " +
+			"Set peer_cidr_blocks to the ranges of your network.",
+		AttributePath: cty.GetAttrPath("peer_cidr_blocks"),
+	})
 }
 
 // resourceVPCPeeringCustomizeDiff plans the default CIDR block of peer_region

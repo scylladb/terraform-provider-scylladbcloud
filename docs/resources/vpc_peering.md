@@ -81,16 +81,24 @@ lifecycle {
 # End-to-end example for ScyllaDB Datacenter network peering on GCP.
 resource "google_compute_network" "app" {
 	name = "app"
-	auto_create_subnetworks = true
+	auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "app" {
+	name          = "app"
+	network       = google_compute_network.app.id
+	region        = "us-central1"
+	ip_cidr_range = "10.50.0.0/16"
 }
 
 resource "scylladbcloud_vpc_peering" "example" {
 	cluster_id = 1337
 	datacenter = "GCE_US_CENTRAL_1"
 
-	peer_vpc_id     = google_compute_network.app.name
-	peer_region     = "us-central1"
-	peer_account_id = "exampleproject"
+	peer_vpc_id      = google_compute_network.app.name
+	peer_cidr_blocks = [google_compute_subnetwork.app.ip_cidr_range]
+	peer_region      = "us-central1"
+	peer_account_id  = "exampleproject"
 
 	allow_cql = true
 }
@@ -116,7 +124,7 @@ resource "google_compute_network_peering" "app" {
 ### Optional
 
 - `allow_cql` (Boolean) Whether to allow CQL traffic. A new peering allows it if the configuration does not set this argument. Changing it replaces the peering.
-- `peer_cidr_blocks` (List of String) Peer VPC CIDR block list, not empty. Required for AWS. For GCP, it defaults to the auto mode subnet range of `peer_region` when the plan knows `peer_region` and `cluster_id` and the provider has a default CIDR block for that region, and it is required otherwise. Without it, a configuration that fails this check also fails `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. The order of the blocks is not a change. When `allow_cql` is true and the peer side accepted the peering, a change updates the peering in place, and the connection stays up. When `allow_cql` is false, or the peer side did not accept the peering, a change replaces the peering.
+- `peer_cidr_blocks` (List of String) Peer VPC CIDR block list, not empty. Always set it: it is required for AWS, and v2.0.0 will require it for GCP too. Until then, a GCP peering without it gets the auto mode subnet range of `peer_region`, which is wrong for a network with other ranges. This default needs a `peer_region` and a `cluster_id` that the plan knows, and a region for which the provider has a default CIDR block. If one of these is missing, the plan fails, and so does `terraform destroy`, which then needs `-refresh=false`. If the original private cluster was deleted and only public clusters still use its network, check in AWS or GCP that the peering is gone after destroy. The order of the blocks is not a change. When `allow_cql` is true and the peer side accepted the peering, a change updates the peering in place, and the connection stays up. When `allow_cql` is false, or the peer side did not accept the peering, a change replaces the peering.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
@@ -158,10 +166,10 @@ terraform state rm scylladbcloud_vpc_peering.example
 terraform import scylladbcloud_vpc_peering.example np-1-0123abcd-peering-0123abcd,us-central1
 terraform plan
 
-# Keep peer_cidr_blocks in the configuration of an AWS peering, and of a GCP
-# peering with custom CIDR blocks. Without the list, the next plan fails for
-# AWS. For GCP, it fails when the provider has no default CIDR block for the
-# region, and otherwise changes the CIDR blocks of the peering to that block.
-# Before it plans the change, it checks that the cluster is on GCP and, when
-# the plan knows the datacenter name, that the cluster has that datacenter.
+# Always keep peer_cidr_blocks in the configuration. Without the list, the
+# next plan fails for AWS. For GCP, it fails when the provider has no default
+# CIDR block for the region, and otherwise changes the CIDR blocks of the
+# peering to that block. Before it plans the change, it checks that the
+# cluster is on GCP and, when the plan knows the datacenter name, that the
+# cluster has that datacenter.
 ```
