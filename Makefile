@@ -36,12 +36,14 @@ GOTESTSUM := go tool gotestsum --
 # timeout stops the test binary before it can destroy its clusters. TEST_RUN
 # gives the run filter to go test as data, not as shell text. The debug logs
 # are off: set TF_LOG, TF_ACC_LOG and TF_LOG_PATH_MASK in the environment to
-# get them, see CONTRIBUTING.md.
+# get them, see CONTRIBUTING.md. skip is a filter for the tests to leave out.
 testacc: run?=.*
+testacc: skip?=
 testacc: pkgs?=./...
 testacc: export TEST_RUN = $(value run)
+testacc: export TEST_SKIP = $(value skip)
 testacc:
-	TF_ACC=1 $(GOTESTSUM) -timeout=120m -parallel=3 -race -run="$$TEST_RUN" $(pkgs)
+	TF_ACC=1 $(GOTESTSUM) -timeout=120m -parallel=3 -race -run="$$TEST_RUN" -skip="$$TEST_SKIP" $(pkgs)
 
 # The smoke set for pull requests: the acceptance tests that do not call
 # acctest.SkipIfShort. It takes about 30 minutes. The timeout leaves room
