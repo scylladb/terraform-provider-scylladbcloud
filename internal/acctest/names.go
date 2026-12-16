@@ -21,6 +21,11 @@ func RandomName(purpose string) string {
 // VPC or a network behind a transit gateway must not overlap it.
 const ClusterCIDRs = "10.0.0.0/16"
 
+// SlowTestClusterCIDR is the last /23 in ClusterCIDRs. ClusterCIDR never
+// returns it. It is for the cluster of the test that the acceptance workflow
+// runs in its own process, at the same time as the other tests.
+const SlowTestClusterCIDR = "10.0.254.0/23"
+
 var (
 	clusterCIDRsMu sync.Mutex
 	clusterCIDRs   = map[string]string{}
@@ -40,7 +45,7 @@ func ClusterCIDR(name string) string {
 		return cidr
 	}
 	n := len(clusterCIDRs)
-	if n >= 128 {
+	if n >= 127 {
 		panic(fmt.Sprintf("no free cluster CIDR block in %s for %q", ClusterCIDRs, name))
 	}
 	cidr := fmt.Sprintf("10.0.%d.0/23", 2*n)

@@ -19,7 +19,10 @@ import (
 
 // TestAccScyllaDBCloudCluster_clientEncryptionModeAWS creates a cluster with
 // client_encryption_mode set, which the create request cannot carry, and then
-// changes it in place.
+// changes it in place. Each change restarts the nodes one by one, which takes
+// about 20 minutes. The acceptance workflow runs this test in its own process
+// and selects it by name: change SLOW_TEST in acceptance.yml when you rename
+// it.
 func TestAccScyllaDBCloudCluster_clientEncryptionModeAWS(t *testing.T) {
 	acctest.SkipIfShort(t)
 	name := acctest.RandomName("client-enc")
@@ -28,6 +31,7 @@ func TestAccScyllaDBCloudCluster_clientEncryptionModeAWS(t *testing.T) {
 
 	step := func(mode, apiMode string, planChecks ...plancheck.PlanCheck) resource.TestStep {
 		vars := testAccAWSClusterVars(name)
+		vars["cidr_block"] = config.StringVariable(acctest.SlowTestClusterCIDR)
 		vars["client_encryption_mode"] = config.StringVariable(mode)
 		return resource.TestStep{
 			ConfigDirectory:  testAccClusterDir,
