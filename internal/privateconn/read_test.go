@@ -77,7 +77,7 @@ func TestReadStopsWhenContextEnds(t *testing.T) {
 
 	conn, err := privateconn.Read(ctx, c, plKind, 3, 12)
 
-	require.ErrorContains(t, err, `cannot read connection 12 of cluster 3: Error "": UNKNOWN_ERROR`)
+	require.EqualError(t, err, "cannot read connection 12 of cluster 3: API error: UNKNOWN_ERROR")
 	require.Nil(t, conn)
 	require.Len(t, srv.CallsTo(http.MethodGet, connPath), 1)
 }

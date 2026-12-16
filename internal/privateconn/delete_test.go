@@ -269,11 +269,9 @@ func TestDeleteNotAcceptedAndUnreadable(t *testing.T) {
 
 	err := privateconn.Delete(t.Context(), c, plKind, 3, 12)
 
-	// The read error text holds the address of the test server.
-	require.ErrorContains(t, err,
+	require.EqualError(t, err,
 		"the API did not confirm the delete request for connection 12, "+
-			"and its status could not be read afterwards: Error \"\": UNKNOWN_ERROR (http status 200, method GET url ")
-	require.ErrorContains(t, err, "); run the same Terraform command again")
+			"and its status could not be read afterwards: API error: UNKNOWN_ERROR; run the same Terraform command again")
 	require.Len(t, srv.CallsTo(http.MethodDelete, connPath), 1)
 }
 

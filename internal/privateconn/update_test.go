@@ -264,7 +264,7 @@ func TestUpdateUnclearStateSendsNothing(t *testing.T) {
 		{
 			name:  "pending_wait_lost",
 			conns: []scyllatest.Response{updConn("PENDING", "pl", "svc", principalA), apiError("000002")},
-			saw:   `last API error: Error "000002"`,
+			saw:   "last API error: API error 000002: Forbidden",
 		},
 	}
 
