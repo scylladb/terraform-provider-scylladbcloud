@@ -16,8 +16,8 @@ import (
 // sources from the real API. They must list the region, the node type and
 // the ScyllaDB version that the cluster tests deploy, and a vector search
 // node type: on AWS the type that the vector search test creates, on GCP
-// a type that the lab offers. The test creates nothing, so it also runs
-// with -short.
+// a type that the lab offers. The cloud accounts must not include those of
+// ScyllaDB. The test creates nothing, so it also runs with -short.
 func TestAccScyllaDBCloudDeploymentDataSources(t *testing.T) {
 	for _, tt := range []struct{ cloud, region, nodeType, vectorSearchNodeType string }{
 		{cloud: "AWS", region: "us-east-1", nodeType: "i4i.large", vectorSearchNodeType: "t4g.medium"},
@@ -45,6 +45,7 @@ func TestAccScyllaDBCloudDeploymentDataSources(t *testing.T) {
 						outputTrue("has_vector_search_node_type"),
 						outputTrue("has_scylla_version"),
 						outputTrue("has_default_version"),
+						outputTrue("only_byoa_accounts"),
 						// A cluster with replication factor 3 puts its racks
 						// in 3 zones.
 						statecheck.ExpectKnownOutputValue("zone_count", knownvalue.Int64Func(func(n int64) error {

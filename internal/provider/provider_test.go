@@ -127,13 +127,13 @@ func testAccTGWVar(tgwID, ramARN, cidr string) config.Variable {
 
 // TestAccScyllaDBCloudCluster_basicAWS is in the smoke set, so it checks as
 // much as it can on its one cluster: an allowlist rule, the cql_auth,
-// cluster and clusters data sources, and the import of the cluster and the
-// rule. The framework checks that the plan after the apply is empty. With
-// the variables of acctest.AWSPeerVPC set, it also creates and imports a VPC
-// peering. With the variables of acctest.AWSTransitGateway set, it also
-// creates and imports a cluster connection. The last step removes these
-// resources and checks in the API that they are gone, while the cluster
-// stays.
+// cluster, clusters, vpc_peerings and cluster_connections data sources, and
+// the import of the cluster and the rule. The framework checks that the plan
+// after the apply is empty. With the variables of acctest.AWSPeerVPC set, it
+// also creates, lists and imports a VPC peering. With the variables of
+// acctest.AWSTransitGateway set, it also creates, lists and imports a
+// cluster connection. The last step removes these resources and checks in
+// the API that they are gone, while the cluster stays.
 func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	resourceName := acctest.RandomName("basic-aws")
 	vars := testAccAWSClusterVars(resourceName)
@@ -146,6 +146,7 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 	vars["allowlist_cidr"] = config.StringVariable("192.0.2.0/24")
 	vars["read_cql_auth"] = config.BoolVariable(true)
 	vars["read_cluster_data"] = config.BoolVariable(true)
+	vars["read_network_data"] = config.BoolVariable(true)
 
 	const (
 		ruleAddr     = "scylladbcloud_allowlist_rule.test[0]"
@@ -153,10 +154,13 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 		connAddr     = "scylladbcloud_cluster_connection.test[0]"
 		clusterData  = "data.scylladbcloud_cluster.by_name[0]"
 		clustersData = "data.scylladbcloud_clusters.test[0]"
+		peersData    = "data.scylladbcloud_vpc_peerings.test[0]"
+		connsData    = "data.scylladbcloud_cluster_connections.test[0]"
 	)
 	var (
 		cluster                              model.Cluster
 		clusterID, ruleID, peeringID, connID int64
+		peers, conns                         int
 
 		networkChecks []statecheck.StateCheck
 		networkSteps  []resource.TestStep
@@ -188,6 +192,17 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 				compare.ValuesSame(),
 			),
 		)
+		peers = 1
+		for _, attr := range []string{
+			"vpc_peering_id", "connection_id", "datacenter", "peer_vpc_id",
+			"peer_account_id", "peer_region", "peer_cidr_blocks", "allow_cql",
+		} {
+			networkChecks = append(networkChecks, statecheck.CompareValuePairs(
+				peersData, tfjsonpath.New("vpc_peerings").AtSliceIndex(0).AtMapKey(attr),
+				peerAddr, tfjsonpath.New(attr),
+				compare.ValuesSame(),
+			))
+		}
 		networkSteps = append(networkSteps, testAccImportStep(testAccClusterDir, vars, peerAddr))
 		storeIDs = append(storeIDs, testAccStoreID(peerAddr, "vpc_peering_id", &peeringID))
 		deletedChecks = append(deletedChecks, acctest.CheckVPCPeeringDeleted(t, &clusterID, &peeringID))
@@ -212,15 +227,29 @@ func TestAccScyllaDBCloudCluster_basicAWS(t *testing.T) {
 				compare.ValuesSame(),
 			),
 		)
+		conns = 1
+		for _, attr := range []string{
+			"id", "name", "datacenter", "type", "status", "external_id", "cidrlist", "data",
+		} {
+			networkChecks = append(networkChecks, statecheck.CompareValuePairs(
+				connsData, tfjsonpath.New("connections").AtSliceIndex(0).AtMapKey(attr),
+				connAddr, tfjsonpath.New(attr),
+				compare.ValuesSame(),
+			))
+		}
 		networkSteps = append(networkSteps, testAccImportStep(testAccClusterDir, vars, connAddr))
 		storeIDs = append(storeIDs, testAccStoreID(connAddr, "id", &connID))
 		deletedChecks = append(deletedChecks, acctest.CheckConnectionDeleted(t, &clusterID, &connID))
 	}
+	networkChecks = append(networkChecks,
+		statecheck.ExpectKnownValue(peersData, tfjsonpath.New("vpc_peerings"), knownvalue.ListSizeExact(peers)),
+		statecheck.ExpectKnownValue(connsData, tfjsonpath.New("connections"), knownvalue.ListSizeExact(conns)),
+	)
 
 	// Without the variables of the optional resources, the configuration
 	// has only the cluster.
 	clusterOnly := maps.Clone(vars)
-	for _, k := range []string{"allowlist_cidr", "read_cql_auth", "read_cluster_data", "peer", "tgw"} {
+	for _, k := range []string{"allowlist_cidr", "read_cql_auth", "read_cluster_data", "read_network_data", "peer", "tgw"} {
 		delete(clusterOnly, k)
 	}
 	badTGW := maps.Clone(clusterOnly)
