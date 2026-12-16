@@ -33,6 +33,15 @@ func LookupRegion(p *scylla.CloudProvider, region string) (*model.CloudProviderR
 	))
 }
 
+// LookupNodeType finds the first instance with the name nodeType, such as
+// i8g.large, in instances, the instances of region.
+func LookupNodeType(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, nodeType string) (*model.CloudProviderInstance, error) {
+	if i := p.InstanceByNameFromInstances(nodeType, instances); i != nil {
+		return i, nil
+	}
+	return nil, diagerr.Config(fmt.Errorf(`unsupported node_type %q in region %s`, nodeType, region))
+}
+
 // CloudAccountID returns the cloud account that gets the cluster: the BYOA
 // account byoaID, or the active account of ScyllaDB when byoaID is 0.
 func CloudAccountID(ctx context.Context, c *scylla.Client, p *scylla.CloudProvider, byoaID int64) (int64, error) {
