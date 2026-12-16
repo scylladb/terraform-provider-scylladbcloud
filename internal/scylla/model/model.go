@@ -490,6 +490,27 @@ type ClusterConnectionRecreateRequest struct {
 	Status   string            `json:"status"`
 }
 
+// ConnectionValues is the data of a connection of any type. Private
+// connections have lists and booleans in it: such a value is its JSON text.
+type ConnectionValues map[string]string
+
+func (v *ConnectionValues) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+
+	*v = make(ConnectionValues, len(raw))
+	for key, value := range raw {
+		var s string
+		if err := json.Unmarshal(value, &s); err != nil {
+			s = string(value)
+		}
+		(*v)[key] = s
+	}
+	return nil
+}
+
 type ClusterConnection struct {
 	ID                int64             `json:"id"`
 	Name              string            `json:"name"`
@@ -500,7 +521,7 @@ type ClusterConnection struct {
 	ClusterDCID       int64             `json:"clusterDCID"`
 	ClusterVPCID      int64             `json:"clusterVPCID"`
 	ClusterID         int64             `json:"clusterId"`
-	Data              map[string]string `json:"data"`
+	Data              ConnectionValues  `json:"data"`
 	Stage             string            `json:"stage"`
 	StageMessage      string            `json:"stageMessage"`
 	Status            string            `json:"status"`
