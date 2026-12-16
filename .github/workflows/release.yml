@@ -4,7 +4,8 @@ name: release
 # plan:    the version, the release notes and the checks (scripts/release-plan.sh).
 # build:   builds and signs the release files without publishing them.
 # publish: waits for approval in the release environment, then publishes
-#          exactly the files the build job made.
+#          exactly the files the build job made, and announces the result
+#          in Slack.
 on:
   workflow_dispatch:
     inputs:
@@ -246,18 +247,25 @@ jobs:
     environment: release
     permissions:
       contents: write
+      actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: release
+          path: ${{ runner.temp }}/release
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
           SHA: ${{ needs.plan.outputs.sha }}
-        working-directory: release
+        working-directory: ${{ runner.temp }}/release
         run: |
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${VERSION}" >/dev/null 2>&1; then
             echo "::error::Tag ${VERSION} was created after the preview. Nothing was published."
@@ -283,3 +291,22 @@ jobs:
           done
           echo "::error::The Terraform Registry does not list ${VERSION} after 10 minutes. The namespace owner can resync the provider in the Registry."
           exit 1
+
+      - name: Announce in Slack
+        if: ${{ !cancelled() }}
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          STARTED_BY: ${{ github.triggering_actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Posts to #release-announce through the Slack app's webhook.
+          # Skipped with a notice when the secret is not set.
+          if ! APPROVED_BY="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '[.[] | select(.state == "approved") | .user.login] | last // ""' 2>/dev/null)"; then
+            APPROVED_BY=""
+          fi
+          export APPROVED_BY
+          ./scripts/release-announce.sh "$STATUS" "$VERSION" "$RUNNER_TEMP/release/notes.md"

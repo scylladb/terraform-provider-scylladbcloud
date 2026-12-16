@@ -63,7 +63,7 @@ The release title is the version. The release body has, in this order:
    |---|---|---|
    | `plan` | about 1 minute | Picks the version, builds the release notes, runs the checks and writes the preview on the run page. |
    | `build` | about 7 minutes | Checks the signing key, builds and signs the 16 release files with GoReleaser without publishing them, smoke-tests them, and adds the key and the checksums to the preview. |
-   | `publish` | after approval | Waits in the `release` environment. On approval, creates the tag and the release from exactly the files `build` made, then waits until the Registry lists the version. Skipped in a dry run. |
+   | `publish` | after approval | Waits in the `release` environment. On approval, creates the tag and the release from exactly the files `build` made, waits until the Registry lists the version, and announces the release in Slack. Skipped in a dry run. |
 
 6. Read the preview on the run page. The release title is the version.
    The quoted text under **Release body** is published as the body of the
@@ -158,6 +158,40 @@ It uses the zip of your platform.
   job signs with them before approval, so they are not environment secrets.
 - **Terraform Registry:** the public half of the GPG key is in the
   settings of the `scylladb` namespace in the Registry.
+- **Slack:** the `SLACK_RELEASE_WEBHOOK` secret of the `release`
+  environment. See [Slack announcement](#slack-announcement).
+
+## Slack announcement
+
+At the end of `publish`,
+[`scripts/release-announce.sh`](scripts/release-announce.sh) posts the
+result to `#release-announce`:
+
+- After a release: the version, links to the release and the Registry,
+  who started and who approved the run, the `summary` input, the number of
+  entries in each section of the notes, and a link to the full notes.
+- If `publish` fails after approval: a short message with a link to the
+  run.
+
+It posts as the **Terraform Provider Releases** Slack app, through the
+app's incoming webhook. The release owners are collaborators of the app
+at <https://api.slack.com/apps>. Without the secret, the step skips the
+post with a notice. A failed post is a warning and does not fail the
+release.
+
+The webhook URL lets anyone who has it post to the channel. Keep it only
+in the secret. If it leaks, regenerate it in the app's **Incoming
+Webhooks** settings and replace the secret.
+
+To see the message without sending it, after `make release-preview`:
+
+```bash
+PRINT=1 scripts/release-announce.sh success v1.2.3 <results>/notes.md
+```
+
+Paste the JSON into Slack's [Block Kit Builder](https://app.slack.com/block-kit-builder)
+to see it rendered. In a fork, set the secret to the webhook of a test
+channel, never to `#release-announce`.
 
 ## Testing changes to the release workflow
 
