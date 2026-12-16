@@ -274,6 +274,30 @@ type Cluster struct {
 	EncryptionAtRest *EncryptionAtRest `json:"encryptionAtRest,omitempty"`
 }
 
+// ClusterNetwork is the network data of a cluster.
+type ClusterNetwork struct {
+	BroadcastType string `json:"broadcastType"`
+	Datacenters   []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"dataCenters"`
+}
+
+// IsPrivate tells if the cluster can have VPC peerings and connections. The
+// API refuses to list them for other clusters.
+func (n *ClusterNetwork) IsPrivate() bool {
+	return n.BroadcastType == "PRIVATE"
+}
+
+// DatacenterNames returns the names of the datacenters by their ID.
+func (n *ClusterNetwork) DatacenterNames() map[int64]string {
+	names := make(map[int64]string, len(n.Datacenters))
+	for _, dc := range n.Datacenters {
+		names[dc.ID] = dc.Name
+	}
+	return names
+}
+
 // ClusterCertificate is the cluster's TLS CA certificate used for
 // client-to-node (in-transit) encryption.
 type ClusterCertificate struct {
@@ -451,6 +475,10 @@ type VPCPeering struct {
 	Status      string   `json:"status"`
 	ExpiresAt   string   `json:"expiresAt"`
 	AllowCQL    bool     `json:"allowCql"`
+
+	// DatacenterID is a datacenter in the region of an AWS peering, or any
+	// datacenter of the cluster for GCP.
+	DatacenterID int64 `json:"dcId"`
 }
 
 func (vp *VPCPeering) NetworkLink() string {
