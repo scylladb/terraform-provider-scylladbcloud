@@ -387,6 +387,13 @@ such as `1.9.8`, for example to check a bug report from a user of that
 version. It can also set a `-run` filter or run only the smoke set.
 Before a release, start a manual run with `1.5.7`.
 
+A full run without a `-run` filter starts the slowest test, the encryption
+mode test, in its own process next to the other tests. If it starts last in
+the same process, it runs alone for most of its time. Its cluster uses
+`acctest.SlowTestClusterCIDR`, because each process gives out the
+`acctest.ClusterCIDR` blocks from the start. The events of this process are
+in `go-test-slow.json`, and its output is in `slow-test.txt`.
+
 The credentials and the Slack webhook come from the protected GitHub
 environment with the same name. Each environment has its own account.
 `acceptance.yml` lists what an environment needs. The scheduled runs use

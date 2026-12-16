@@ -36,8 +36,9 @@ var (
 // parallel tests of one test binary do not overlap. A /23 has room for 8
 // racks of a /26 each. Each binary starts again at 10.0.0.0/23, so two runs
 // at the same time on one account can overlap. The acceptance workflow runs
-// one job at a time for each account. A second call with the same name
-// returns the same block, because cidr_block forces a new cluster.
+// one job at a time for each account. A full run in that job has a second
+// binary, and its cluster uses SlowTestClusterCIDR. A second call with the
+// same name returns the same block, because cidr_block forces a new cluster.
 func ClusterCIDR(name string) string {
 	clusterCIDRsMu.Lock()
 	defer clusterCIDRsMu.Unlock()
