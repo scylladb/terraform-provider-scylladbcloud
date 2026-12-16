@@ -554,6 +554,39 @@ func planPeering(t *testing.T, cloud int, prior, config cty.Value, forceReplace 
 	return decode(t, resp.PlannedState), replace, int(count.Load()), nil
 }
 
+func TestResourceVPCPeeringWarnsWithoutCIDRs(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name  string
+		cidrs cty.Value
+		want  bool
+	}{
+		{name: "not set", cidrs: cty.NullVal(cty.List(cty.String)), want: true},
+		{name: "set", cidrs: cidrList("10.50.0.0/16")},
+		{name: "known only at apply time", cidrs: cty.UnknownVal(cty.List(cty.String))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := testPeering(testConfig(cty.StringVal("us-central1"), tt.cidrs))
+			resp, err := testProviderServer(nil).ValidateResourceTypeConfig(context.Background(), &tfprotov5.ValidateResourceTypeConfigRequest{
+				TypeName: testResourceType,
+				Config:   encode(t, config),
+			})
+			require.NoError(t, err)
+
+			if !tt.want {
+				require.Empty(t, resp.Diagnostics)
+				return
+			}
+			require.Len(t, resp.Diagnostics, 1)
+			require.Equal(t, tfprotov5.DiagnosticSeverityWarning, resp.Diagnostics[0].Severity)
+			require.Contains(t, resp.Diagnostics[0].Summary, "peer_cidr_blocks")
+		})
+	}
+}
+
 func TestResourceVPCPeeringPlan(t *testing.T) {
 	t.Parallel()
 
