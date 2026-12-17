@@ -60,23 +60,22 @@ func (c *Client) ListNewClusterInstances(ctx context.Context, providerID, region
 	return c.listInstances(ctx, providerID, regionID, "target", "NEW_CLUSTER")
 }
 
-// GetClusterBroadcastType returns the broadcast type of a cluster, PRIVATE or
-// PUBLIC. ListClusters does not return it. Unlike GetCluster, it also works
-// for a cluster that does not have exactly one datacenter. It decodes only
-// this field: without enriched=true, other fields such as scyllaVersion do
-// not match model.Cluster.
-func (c *Client) GetClusterBroadcastType(ctx context.Context, clusterID int64) (string, error) {
+// GetClusterNetwork returns the broadcast type and the ACTIVE datacenters of
+// a cluster. ListClusters does not return them. Unlike GetClusterDetails, it
+// also works for a private cluster without an ACTIVE datacenter: with
+// enriched=true, the API also reads the connections of the cluster, which
+// fails there. Without it, other fields such as scyllaVersion do not match
+// model.Cluster.
+func (c *Client) GetClusterNetwork(ctx context.Context, clusterID int64) (*model.ClusterNetwork, error) {
 	var result struct {
-		Cluster struct {
-			BroadcastType string `json:"broadcastType"`
-		} `json:"cluster"`
+		Cluster model.ClusterNetwork `json:"cluster"`
 	}
 
 	path := fmt.Sprintf("/account/%d/cluster/%d", c.AccountID, clusterID)
 	if err := c.get(ctx, path, &result); err != nil {
-		return "", err
+		return nil, err
 	}
-	return result.Cluster.BroadcastType, nil
+	return &result.Cluster, nil
 }
 
 // GetClusterDetails returns the cluster with all its datacenters and nodes,

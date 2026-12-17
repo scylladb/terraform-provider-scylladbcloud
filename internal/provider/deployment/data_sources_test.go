@@ -118,6 +118,36 @@ func TestReadAvailabilityZones(t *testing.T) {
 	}
 }
 
+func TestReadCloudAccounts(t *testing.T) {
+	t.Parallel()
+	srv := scyllatest.New(t)
+	srv.Reply(http.MethodGet, "/account/1/cloud-account", []map[string]any{
+		{"id": 1, "cloudProviderId": scyllatest.AWSProviderID, "owner": "Scylla", "state": "ACTIVE"},
+		{
+			"id": 1001, "cloudProviderId": scyllatest.AWSProviderID, "owner": "Account", "state": "ACTIVE",
+			"properties": map[string]any{"awsAccountId": "123456789012", "cloudRoleArn": "arn:aws:iam::123456789012:role/scylla"},
+		},
+		{
+			"id": 1002, "cloudProviderId": scyllatest.GCPProviderID, "owner": "Account", "state": "ACTIVE",
+			"properties": map[string]any{"awsAccountId": "my-project"},
+		},
+		{
+			"id": 1003, "cloudProviderId": scyllatest.AWSProviderID, "owner": "Account", "state": "NEW",
+			"properties": map[string]any{},
+		},
+	})
+
+	d, diags := read(t, srv, DataSourceCloudAccounts(), map[string]any{})
+
+	require.Empty(t, diags)
+	require.Equal(t, "1", d.Id())
+	require.Equal(t, []any{
+		map[string]any{"byoa_id": 1001, "cloud": "AWS", "external_id": "123456789012", "status": "ACTIVE"},
+		map[string]any{"byoa_id": 1002, "cloud": "GCP", "external_id": "my-project", "status": "ACTIVE"},
+		map[string]any{"byoa_id": 1003, "cloud": "AWS", "external_id": "", "status": "NEW"},
+	}, d.Get("cloud_accounts"))
+}
+
 func TestReadErrors(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

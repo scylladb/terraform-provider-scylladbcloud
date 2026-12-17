@@ -109,6 +109,9 @@ func New(context.Context) *schema.Provider {
 			"scylladbcloud_vector_search_node_types": requireMetadataDataSource(deployment.DataSourceVectorSearchNodeTypes()),
 			"scylladbcloud_scylla_versions":          requireMetadataDataSource(deployment.DataSourceScyllaVersions()),
 			"scylladbcloud_availability_zones":       requireMetadataDataSource(deployment.DataSourceAvailabilityZones()),
+			"scylladbcloud_cloud_accounts":           requireMetadataDataSource(deployment.DataSourceCloudAccounts()),
+			"scylladbcloud_vpc_peerings":             requireMetadataDataSource(vpcpeering.DataSourceVPCPeerings()),
+			"scylladbcloud_cluster_connections":      requireMetadataDataSource(connection.DataSourceClusterConnections()),
 		},
 
 		ResourcesMap: map[string]*schema.Resource{
