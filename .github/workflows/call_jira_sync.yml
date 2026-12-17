@@ -14,7 +14,7 @@ permissions:
 jobs:
   jira-sync:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: scylladb/github-automation/.github/workflows/main_pr_events_jira_sync.yml@4b9c52e9de56cb6478a33dca5abcef282974607b # main
+    uses: scylladb/github-automation/.github/workflows/main_pr_events_jira_sync.yml@fb443b926322db1bd8dcac03cdad6c240fc1c4e4 # main
     with:
       caller_action: ${{ github.event.action }}
     secrets:
