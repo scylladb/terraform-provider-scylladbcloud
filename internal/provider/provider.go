@@ -100,6 +100,8 @@ func New(context.Context) *schema.Provider {
 		},
 
 		DataSourcesMap: map[string]*schema.Resource{
+			"scylladbcloud_cluster":                  requireMetadataDataSource(cluster.DataSourceCluster()),
+			"scylladbcloud_clusters":                 requireMetadataDataSource(cluster.DataSourceClusters()),
 			"scylladbcloud_cql_auth":                 requireMetadataDataSource(cqlauth.DataSourceCQLAuth()),
 			"scylladbcloud_serverless_bundle":        requireMetadataDataSource(serverless.DataSourceServerlessBundle()),
 			"scylladbcloud_regions":                  requireMetadataDataSource(deployment.DataSourceRegions()),

@@ -274,7 +274,7 @@ func setClusterKVs(d *schema.ResourceData, cluster *model.Cluster, providerName 
 		s.Set("alternator_write_isolation", cluster.AlternatorWriteIsolation)
 	}
 
-	if id := cluster.Datacenter.AccountCloudProviderCredentialID; id >= 1000 {
+	if id := cluster.Datacenter.BYOAID(); id != 0 {
 		s.Set("byoa_id", id)
 	}
 

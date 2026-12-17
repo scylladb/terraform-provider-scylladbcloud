@@ -362,6 +362,16 @@ func (d Datacenter) AvailabilityZoneIDs() []string {
 	return azIDs
 }
 
+// BYOAID returns the ID of the customer cloud account (BYOA) that the
+// datacenter runs in, or 0 when it runs in an account of ScyllaDB. IDs below
+// 1000 are accounts of ScyllaDB.
+func (d Datacenter) BYOAID() int64 {
+	if d.AccountCloudProviderCredentialID < 1000 {
+		return 0
+	}
+	return d.AccountCloudProviderCredentialID
+}
+
 type Topology struct {
 	Racks []Rack `json:"Racks"`
 }
@@ -400,6 +410,11 @@ type Node struct {
 	ServiceID        int64                `json:"serviceID"`
 	ServiceVersionID int64                `json:"serviceVersionID"`
 	Status           string               `json:"status"`
+	ZoneID           string               `json:"azId"`
+
+	// Instance is the instance type of the node. The API sends it only
+	// for an enriched cluster, and not when it cannot read it.
+	Instance *CloudProviderInstance `json:"instance,omitempty"`
 }
 
 type VPC struct {

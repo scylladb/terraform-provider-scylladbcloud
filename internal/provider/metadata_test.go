@@ -63,17 +63,21 @@ var metadataOffAttrs = map[string]map[string]any{
 	"scylladbcloud_notification_emails": {
 		"emails": []any{"ops@example.com"},
 	},
-	"scylladbcloud_cql_auth": {
+	"data.scylladbcloud_cluster": {
 		"cluster_id": 3,
 	},
-	"scylladbcloud_serverless_bundle": {
+	"data.scylladbcloud_clusters": {},
+	"data.scylladbcloud_cql_auth": {
 		"cluster_id": 3,
 	},
-	"scylladbcloud_regions":                  {"cloud": "AWS"},
-	"scylladbcloud_node_types":               {"cloud": "AWS", "region": scyllatest.AWSRegion},
-	"scylladbcloud_vector_search_node_types": {"cloud": "AWS", "region": scyllatest.AWSRegion},
-	"scylladbcloud_scylla_versions":          {},
-	"scylladbcloud_availability_zones":       {"cloud": "AWS", "region": scyllatest.AWSRegion},
+	"data.scylladbcloud_serverless_bundle": {
+		"cluster_id": 3,
+	},
+	"data.scylladbcloud_regions":                  {"cloud": "AWS"},
+	"data.scylladbcloud_node_types":               {"cloud": "AWS", "region": scyllatest.AWSRegion},
+	"data.scylladbcloud_vector_search_node_types": {"cloud": "AWS", "region": scyllatest.AWSRegion},
+	"data.scylladbcloud_scylla_versions":          {},
+	"data.scylladbcloud_availability_zones":       {"cloud": "AWS", "region": scyllatest.AWSRegion},
 }
 
 // configureWithoutMetadata configures the provider with metadata = false
@@ -183,27 +187,30 @@ func callHook(t *testing.T, h hook, c *scylla.Client) (err error) {
 func TestMetadataOff(t *testing.T) {
 	t.Parallel()
 
+	// A data source can have the name of a resource, so its key has the
+	// prefix "data.".
 	p := New(context.Background())
-	var names []string
+	var keys []string
 	for name := range p.ResourcesMap {
 		if name != "scylladbcloud_stack" {
-			names = append(names, name)
+			keys = append(keys, name)
 		}
 	}
 	for name := range p.DataSourcesMap {
-		names = append(names, name)
+		keys = append(keys, "data."+name)
 	}
 
-	for _, name := range names {
-		t.Run(name, func(t *testing.T) {
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
 			t.Parallel()
-			attrs, ok := metadataOffAttrs[name]
-			require.True(t, ok, "metadataOffAttrs has no attributes for %s", name)
+			attrs, ok := metadataOffAttrs[key]
+			require.True(t, ok, "metadataOffAttrs has no attributes for %s", key)
 
 			srv := scyllatest.New(t)
 			p, c := configureWithoutMetadata(t, srv, "test")
-			r, managed := p.ResourcesMap[name]
-			if !managed {
+			name, isData := strings.CutPrefix(key, "data.")
+			r := p.ResourcesMap[name]
+			if isData {
 				r = p.DataSourcesMap[name]
 			}
 
@@ -229,7 +236,7 @@ func TestMetadataOff(t *testing.T) {
 
 			d := schema.TestResourceDataRaw(t, r.Schema, attrs)
 			d.SetId("3")
-			hs := hooks(t, r, managed, d, attrs)
+			hs := hooks(t, r, !isData, d, attrs)
 			require.NotEmpty(t, hs, "no functions to check for %s", name)
 			for _, h := range hs {
 				err := callHook(t, h, c)
