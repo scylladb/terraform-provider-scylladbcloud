@@ -12,6 +12,15 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 )
 
+// GetDefaultAccount returns the account of the API token.
+func (c *Client) GetDefaultAccount(ctx context.Context) (*model.Account, error) {
+	var result model.Account
+	if err := c.get(ctx, "/account/default", &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 func (c *Client) ListCloudProviders(ctx context.Context) ([]model.CloudProvider, error) {
 	var result model.CloudProviders
 	if err := c.get(ctx, "/deployment/cloud-providers", &result); err != nil {
@@ -116,8 +125,20 @@ func (c *Client) GetCluster(ctx context.Context, clusterID int64) (*model.Cluste
 	return cluster, nil
 }
 
-func (c *Client) GetClusterCertificate(ctx context.Context, clusterID int64) (*model.ClusterCertificate, error) {
-	var result model.ClusterCertificate
+// GetAccountCertificate returns the CA certificate of the account. An
+// account has one only if ScyllaDB Cloud made it. Without it, the API sends
+// UNKNOWN_ERROR.
+func (c *Client) GetAccountCertificate(ctx context.Context) (*model.CACertificate, error) {
+	var result model.CACertificate
+	path := fmt.Sprintf("/account/%d/certificate", c.AccountID)
+	if err := c.get(ctx, path, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *Client) GetClusterCertificate(ctx context.Context, clusterID int64) (*model.CACertificate, error) {
+	var result model.CACertificate
 
 	path := fmt.Sprintf("/account/%d/cluster/%d/certificate", c.AccountID, clusterID)
 	if err := c.get(ctx, path, &result); err != nil {

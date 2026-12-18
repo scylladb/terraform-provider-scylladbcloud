@@ -544,7 +544,7 @@ func TestFetchCACertificate(t *testing.T) {
 	}{
 		{
 			name:  "success",
-			reply: scyllatest.Response{Data: model.ClusterCertificate{Format: "PEM", Content: pem}},
+			reply: scyllatest.Response{Data: model.CACertificate{Format: "PEM", Content: pem}},
 			prev:  "old",
 			want:  pem,
 		},
