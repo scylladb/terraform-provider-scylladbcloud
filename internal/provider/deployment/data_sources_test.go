@@ -93,10 +93,15 @@ func TestReadAvailabilityZones(t *testing.T) {
 		name      string
 		config    map[string]any
 		accountID int64
+		wantQuery string
 		wantID    string
 	}{
 		{name: "ScyllaDB Cloud account", config: map[string]any{}, accountID: scyllaAccountID, wantID: "AWS/us-east-1"},
 		{name: "BYOA account", config: map[string]any{"byoa_id": byoaID}, accountID: byoaID, wantID: "AWS/us-east-1/42"},
+		{
+			name: "node type", config: map[string]any{"byoa_id": byoaID, "node_type": "I4I.xlarge"}, accountID: byoaID,
+			wantQuery: "instanceTypeId=11", wantID: "AWS/us-east-1/42/i4i.xlarge",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +119,9 @@ func TestReadAvailabilityZones(t *testing.T) {
 			require.Empty(t, diags)
 			require.Equal(t, []any{"use1-az1", "use1-az4"}, d.Get("zone_ids"))
 			require.Equal(t, tt.wantID, d.Id())
+			calls := srv.CallsTo(http.MethodGet, fmt.Sprintf("/account/1/cloud-account/%d/region/%d/zones", tt.accountID, scyllatest.AWSRegionID))
+			require.Len(t, calls, 1)
+			require.Equal(t, tt.wantQuery, calls[0].Query)
 		})
 	}
 }
@@ -140,6 +148,13 @@ func TestReadErrors(t *testing.T) {
 			wantErr: "Cannot read the node types of region mars-1\n" +
 				`unrecognized value "mars-1" for "region" attribute: the scylladbcloud_regions data source lists the regions of AWS` +
 				"\n\n" + diagerr.Configure,
+		},
+		{
+			name:   "unknown node type",
+			r:      DataSourceAvailabilityZones(),
+			config: map[string]any{"cloud": "AWS", "region": scyllatest.AWSRegion, "byoa_id": 42, "node_type": "x9.huge"},
+			wantErr: "Cannot read the availability zones of region us-east-1\n" +
+				`unsupported node_type "x9.huge" in region us-east-1` + "\n\n" + diagerr.Configure,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

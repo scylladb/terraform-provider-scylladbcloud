@@ -132,10 +132,7 @@ func lookupNodeType(p *scylla.CloudProvider, instances []model.CloudProviderInst
 			nodeType, diskSize,
 		))
 	}
-	if i := p.InstanceByNameFromInstances(nodeType, instances); i != nil {
-		return i, nil
-	}
-	return nil, diagerr.Config(fmt.Errorf(`unsupported node_type %q in region %s`, nodeType, region))
+	return deployment.LookupNodeType(p, instances, region, nodeType)
 }
 
 func lookupInstanceFamily(p *scylla.CloudProvider, instances []model.CloudProviderInstance, region, family string) error {
@@ -191,7 +188,7 @@ func validateAvailabilityZoneIDs(ctx context.Context, c *scylla.Client, cloudAcc
 	}
 
 	// Validate available AZ IDs.
-	availableAZs, err := c.ListAvailabilityZoneIDs(ctx, cloudAccountID, regionID)
+	availableAZs, err := c.ListAvailabilityZoneIDs(ctx, cloudAccountID, regionID, 0)
 	if err != nil {
 		return fmt.Errorf("cannot read the availability zones of the region: %w", err)
 	}
