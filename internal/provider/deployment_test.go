@@ -59,3 +59,22 @@ func TestAccScyllaDBCloudDeploymentDataSources(t *testing.T) {
 		})
 	}
 }
+
+// TestAccScyllaDBCloudAvailabilityZones_nodeType filters the zones by a node
+// type that AWS offers in only some zones of us-east-1. All node types of the
+// GCP lab region are in each of its zones, so the test uses only AWS. It
+// creates nothing, so it also runs with -short.
+func TestAccScyllaDBCloudAvailabilityZones_nodeType(t *testing.T) {
+	var checks []statecheck.StateCheck
+	for _, output := range []string{"has_zones", "has_fewer_zones", "zones_in_region"} {
+		checks = append(checks, statecheck.ExpectKnownOutputValue(output, knownvalue.Bool(true)))
+	}
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV5ProviderFactories: protoV5ProviderFactories,
+		Steps: []resource.TestStep{{
+			ConfigDirectory:   config.StaticDirectory("testdata/availability_zones"),
+			ConfigStateChecks: checks,
+		}},
+	})
+}
