@@ -27,13 +27,24 @@ type CloudAccount struct {
 	CloudProviderID int64  `json:"cloudProviderId"`
 	Owner           string `json:"owner"`
 	State           string `json:"state"`
+	Properties      struct {
+		// ExternalID is the AWS account ID or, despite its JSON name, the
+		// GCP project. The API sends it only for a customer account.
+		ExternalID string `json:"awsAccountId"`
+	} `json:"properties"`
+}
+
+// IsBYOA reports whether the cloud account belongs to the customer and not
+// to ScyllaDB.
+func (ca CloudAccount) IsBYOA() bool {
+	return ca.Owner != "Scylla"
 }
 
 // FindScyllaCloudAccount returns the active Scylla-owned cloud account
 // for the given cloud provider ID, or nil if none is found.
 func FindScyllaCloudAccount(accounts []CloudAccount, cloudProviderID int64) *CloudAccount {
 	for _, ca := range accounts {
-		if ca.CloudProviderID == cloudProviderID && ca.Owner == "Scylla" && ca.State == "ACTIVE" {
+		if ca.CloudProviderID == cloudProviderID && !ca.IsBYOA() && ca.State == "ACTIVE" {
 			return &ca
 		}
 	}
@@ -283,6 +294,30 @@ type Cluster struct {
 	EncryptionAtRest *EncryptionAtRest `json:"encryptionAtRest,omitempty"`
 }
 
+// ClusterNetwork is the network data of a cluster.
+type ClusterNetwork struct {
+	BroadcastType string `json:"broadcastType"`
+	Datacenters   []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"dataCenters"`
+}
+
+// IsPrivate tells if the cluster can have VPC peerings and connections. The
+// API refuses to list them for other clusters.
+func (n *ClusterNetwork) IsPrivate() bool {
+	return n.BroadcastType == "PRIVATE"
+}
+
+// DatacenterNames returns the names of the datacenters by their ID.
+func (n *ClusterNetwork) DatacenterNames() map[int64]string {
+	names := make(map[int64]string, len(n.Datacenters))
+	for _, dc := range n.Datacenters {
+		names[dc.ID] = dc.Name
+	}
+	return names
+}
+
 // CACertificate is a CA certificate that the API sends for a cluster or for
 // the account. Clients use it to verify TLS (client-to-node) connections.
 type CACertificate struct {
@@ -460,6 +495,10 @@ type VPCPeering struct {
 	Status      string   `json:"status"`
 	ExpiresAt   string   `json:"expiresAt"`
 	AllowCQL    bool     `json:"allowCql"`
+
+	// DatacenterID is a datacenter in the region of an AWS peering, or any
+	// datacenter of the cluster for GCP.
+	DatacenterID int64 `json:"dcId"`
 }
 
 func (vp *VPCPeering) NetworkLink() string {
@@ -490,6 +529,27 @@ type ClusterConnectionRecreateRequest struct {
 	Status   string            `json:"status"`
 }
 
+// ConnectionValues is the data of a connection of any type. Private
+// connections have lists and booleans in it: such a value is its JSON text.
+type ConnectionValues map[string]string
+
+func (v *ConnectionValues) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+
+	*v = make(ConnectionValues, len(raw))
+	for key, value := range raw {
+		var s string
+		if err := json.Unmarshal(value, &s); err != nil {
+			s = string(value)
+		}
+		(*v)[key] = s
+	}
+	return nil
+}
+
 type ClusterConnection struct {
 	ID                int64             `json:"id"`
 	Name              string            `json:"name"`
@@ -500,7 +560,7 @@ type ClusterConnection struct {
 	ClusterDCID       int64             `json:"clusterDCID"`
 	ClusterVPCID      int64             `json:"clusterVPCID"`
 	ClusterID         int64             `json:"clusterId"`
-	Data              map[string]string `json:"data"`
+	Data              ConnectionValues  `json:"data"`
 	Stage             string            `json:"stage"`
 	StageMessage      string            `json:"stageMessage"`
 	Status            string            `json:"status"`

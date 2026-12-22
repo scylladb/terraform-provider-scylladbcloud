@@ -19,7 +19,6 @@ import (
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/model"
 	"github.com/scylladb/terraform-provider-scylladbcloud/internal/scylla/scyllatest"
-	"github.com/scylladb/terraform-provider-scylladbcloud/internal/xfail"
 )
 
 func TestMain(m *testing.M) {
@@ -313,12 +312,10 @@ func TestImportConnectionPrivateType(t *testing.T) {
 				Data map[string]any `json:"data"`
 			}{conn, tt.data})
 
-			xfail.Run(t, "private connection data is decoded", func(t *xfail.T) {
-				states, err := importConnection(t.Context(), c)
+			states, err := importConnection(t.Context(), c)
 
-				require.ErrorContains(t, err, `type "`+tt.connType+`" is not supported by scylladbcloud_cluster_connection`)
-				require.Empty(t, states)
-			})
+			require.ErrorContains(t, err, `type "`+tt.connType+`" is not supported by scylladbcloud_cluster_connection`)
+			require.Empty(t, states)
 		})
 	}
 }
