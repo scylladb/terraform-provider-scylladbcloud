@@ -2,10 +2,11 @@ name: release
 
 # Started by hand from main. See RELEASING.md.
 # plan:    the version, the release notes and the checks (scripts/release-plan.sh).
-# build:   builds and signs the release files without publishing them.
-# publish: waits for approval in the release environment, then publishes
-#          exactly the files the build job made, and announces the result
-#          in Slack.
+# build:   waits for approval in the release environment, which holds the
+#          signing key, then builds and signs the release files without
+#          publishing them.
+# publish: waits for a second approval, then publishes exactly the files
+#          the build job made, and announces the result in Slack.
 on:
   workflow_dispatch:
     inputs:
@@ -52,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A run that names a missing environment creates it without
-          # reviewers, and publish would then run without approval.
+          # reviewers, and build and publish would then run without approval.
           # On an error, gh prints the error JSON to stdout.
           if ! reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" \
             --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length' 2>/dev/null)"; then
@@ -89,16 +90,15 @@ jobs:
             cat "$OUT/preview.md"
             echo
             if [ "$DRY_RUN" = true ]; then
-              echo "**Dry run.** Nothing will be published."
+              echo "**Dry run.** Nothing will be published. Approve the \`build\` job in **Review deployments** to test the build."
             else
-              echo "### Before you approve"
+              echo "### Before you approve \`build\`"
               echo
               echo "- [ ] The version and the bump are right for the changes."
               echo "- [ ] The release body is written for users and has no internal details."
               echo "- [ ] Every warning is understood."
-              echo "- [ ] The build summary below shows the signing key as expected (✓)."
               echo
-              echo "Then approve or reject the \`publish\` job in **Review deployments**."
+              echo "Then approve or reject the \`build\` job in **Review deployments**. It publishes nothing."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -107,11 +107,13 @@ jobs:
           name: plan
           path: ${{ runner.temp }}/plan/notes.md
           if-no-files-found: error
-          retention-days: 30
+          # Longer than the 30 days a deployment can wait for approval.
+          retention-days: 35
 
   build:
     needs: plan
     runs-on: ubuntu-latest
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,6 +225,8 @@ jobs:
           retention-days: 35
 
       - name: Add the build to the preview
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {
             echo "### Build"
@@ -238,6 +242,14 @@ jobs:
             echo '```'
             echo
             echo "</details>"
+            if [ "$DRY_RUN" != true ]; then
+              echo
+              echo "### Before you approve \`publish\`"
+              echo
+              echo "- [ ] The signing key and the smoke test above show ✓."
+              echo
+              echo "Then approve or reject the \`publish\` job in **Review deployments**. A published version cannot be changed."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
