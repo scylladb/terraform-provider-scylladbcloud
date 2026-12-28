@@ -163,8 +163,12 @@ It uses the zip of your platform.
     repository could then read the signing key without approval.
 - **Actions policy** (Settings → Actions → Policies): only the release
   owners can start `.github/workflows/release.yml`.
-- **Terraform Registry:** the public half of the GPG key is in the
-  settings of the `scylladb` namespace in the Registry.
+- **Terraform Registry:** the `ScyllaDB_Org` organization in
+  [HCP Terraform](https://app.terraform.io) owns the `scylladb` namespace
+  (**Registry → Public namespaces**). The public half of the GPG key is in
+  the settings of the namespace. The "Terraform Cloud" GitHub App must
+  stay installed for this repository: it tells the Registry about new
+  releases.
 - **Slack:** the `SLACK_RELEASE_WEBHOOK` secret of the `release`
   environment. See [Slack announcement](#slack-announcement).
 
@@ -231,7 +235,7 @@ afterwards.
 | "… does not match its checksum in SHA256SUMS" | The signed checksums do not list `terraform-registry-manifest.json`. Check `checksum.extra_files` in `.goreleaser.yml`. |
 | "… is not valid for this build" | An example in `examples/` does not work with this version of the provider. Fix the example, run `go generate ./...` to update `docs/`, and release again. |
 | "The signing key … is not the expected key" | The `GPG_PRIVATE_KEY` secret is not the key the Registry knows. Do not release: fix the secret, or rotate the key as described above. |
-| The Registry does not list the version after 10 minutes | The Registry did not get or accept the release. The namespace owner can resync the provider in the Registry. Check that the release has all 16 files and that the signing key matches the key in the Registry. |
+| The Registry does not list the version after 10 minutes | The Registry did not get or accept the release. An owner of `ScyllaDB_Org` can resync the provider in HCP Terraform. Before you confirm, read the list of changes: a resync can also delete versions. Check that the release has all 16 files and that the signing key matches the key in the Registry. |
 | A published release is wrong | Release the next patch version. Never change the tag or the files. |
 
 ## The signing key
@@ -255,7 +259,9 @@ The fingerprint identifies the public key and is safe to show. It cannot
 sign anything.
 
 To rotate the key, change the secret and the public key in the Registry
-together. Only the Registry namespace owner can change the public key.
+together. Only an owner of `ScyllaDB_Org` in HCP Terraform can add the
+public key. Keep the old public keys there: the old versions are signed
+with them.
 The first release after a rotation stops at the key check, because the
 last release was signed with the old key: set `RELEASE_SIGNING_KEY` to
 the new fingerprint for that release, then delete the variable.
