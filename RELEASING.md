@@ -4,7 +4,7 @@ A release publishes a signed build of the provider as a GitHub release.
 The [Terraform Registry](https://registry.terraform.io/providers/scylladb/scylladbcloud)
 picks it up from there. A published version cannot be changed, so the
 release workflow shows a preview and waits for a release owner to approve
-it.
+the build, and then the publication.
 
 ## Rules that cannot be undone
 
@@ -52,7 +52,7 @@ The release title is the version. The release body has, in this order:
    (about 30 minutes).
 3. Optionally preview it locally: `make release-preview` (see below).
 4. Go to **Actions → release → Run workflow**, choose branch `main`, and
-   set:
+   set the inputs. Only the release owners can start the workflow.
    - **bump:** `auto`, or `patch`, `minor` or `major` to override it.
    - **summary:** an optional paragraph at the top of the release notes.
    - **Dry Run:** tick it to see the preview and the build without
@@ -62,17 +62,21 @@ The release title is the version. The release body has, in this order:
    | Job | Takes | Does |
    |---|---|---|
    | `plan` | about 1 minute | Picks the version, builds the release notes, runs the checks and writes the preview on the run page. |
-   | `build` | about 7 minutes | Checks the signing key, builds and signs the 16 release files with GoReleaser without publishing them, smoke-tests them, and adds the key and the checksums to the preview. |
-   | `publish` | after approval | Waits in the `release` environment. On approval, creates the tag and the release from exactly the files `build` made, waits until the Registry lists the version, and announces the release in Slack. Skipped in a dry run. |
+   | `build` | about 7 minutes, after approval | Waits in the `release` environment, also in a dry run. On approval, checks the signing key, builds and signs the 16 release files with GoReleaser without publishing them, smoke-tests them, and adds the key and the checksums to the preview. |
+   | `publish` | after a second approval | Waits in the `release` environment. On approval, creates the tag and the release from exactly the files `build` made, waits until the Registry lists the version, and announces the release in Slack. Skipped in a dry run. |
 
 6. Read the preview on the run page. The release title is the version.
    The quoted text under **Release body** is published as the body of the
    release. The preview ends with a checklist. If something is wrong,
-   cancel the run or reject the `publish` job. Nothing is published, and
-   no tag is created.
-7. The other release owner opens **Review deployments** on the run page and
-   approves. If they are not available, the person who started the run can
-   approve it. Write the reason in the approval comment.
+   cancel the run or reject the `build` job. Nothing is published, and no
+   tag is created.
+7. Approve the `build` job in **Review deployments** on the run page. The
+   person who started the run can do this.
+8. When `build` is done, read its part of the preview. The other release
+   owner approves the `publish` job in **Review deployments**. If they are
+   not available, the person who started the run can approve it. Write the
+   reason in the approval comment. If something is wrong, reject the job:
+   nothing is published.
 
 The release uses the commit that `plan` saw. Merges to `main` after the
 run started are not included.
@@ -85,7 +89,7 @@ run started are not included.
 | **Stops** | The tag already exists. |
 | **Stops** | A `breaking-change` entry, and the version is not a major version. |
 | **Stops** | The run was not started from `main`. |
-| **Stops** | The `release` environment is missing or has no required reviewers. Without them, `publish` would run without approval. |
+| **Stops** | The `release` environment is missing or has no required reviewers. Without them, `build` and `publish` would run without approval. |
 | **Stops** | The signing key is not the expected key (see [The signing key](#the-signing-key)). |
 | **Stops** | The smoke test fails (see [Smoke test](#smoke-test)). |
 | **Warns** | A `feature`, `new-resource` or `new-data-source` entry in a patch version. |
@@ -154,8 +158,11 @@ It uses the zip of your platform.
     release owner is away.
   - Allow administrators to bypass: off.
   - Deployment branches: `main` only.
-- **Repository secrets:** `GPG_PRIVATE_KEY` and `PASSPHRASE`. The `build`
-  job signs with them before approval, so they are not environment secrets.
+  - Secrets: `GPG_PRIVATE_KEY`, `PASSPHRASE` and `SLACK_RELEASE_WEBHOOK`.
+    Do not add the first two as repository secrets: any workflow in the
+    repository could then read the signing key without approval.
+- **Actions policy** (Settings → Actions → Policies): only the release
+  owners can start `.github/workflows/release.yml`.
 - **Terraform Registry:** the public half of the GPG key is in the
   settings of the `scylladb` namespace in the Registry.
 - **Slack:** the `SLACK_RELEASE_WEBHOOK` secret of the `release`
