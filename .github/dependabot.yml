@@ -4,10 +4,21 @@ updates:
   directory: /
   schedule:
     interval: weekly
+  cooldown:
+    default-days: 90
+    exclude:
+    - "scylladb/*"
   groups:
+    # Pinned to commits of a branch, so these updates have no semver type.
+    scylladb-actions:
+      patterns:
+      - "scylladb/*"
     github-actions:
       patterns:
       - "*"
+      update-types:
+      - minor
+      - patch
   assignees:
   - patrycja-ziemkiewicz
   - evgeny-kirichuk
@@ -15,10 +26,15 @@ updates:
   directory: /
   schedule:
     interval: weekly
+  cooldown:
+    default-days: 7
   groups:
     go-dependencies:
       patterns:
       - "*"
+      update-types:
+      - minor
+      - patch
   assignees:
   - patrycja-ziemkiewicz
   - evgeny-kirichuk
